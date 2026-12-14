@@ -168,6 +168,13 @@ Once the `StatsForecast`object has been instantiated, we can use the
 -   `n_windows` (int): number of windows used for cross-validation,
     meaning the number of forecasting processes in the past you want to
     evaluate.
+-   `refit` (bool or int, optional): how often to retrain the models.
+    The default `True` refits the models in every window. `False` fits
+    once and uses each model's `forward` method for the remaining
+    windows. An integer `n` refits every `n` windows. Any value other
+    than `True` requires every model in the `StatsForecast` object to
+    implement `forward`. If a model doesn't implement it, keep
+    `refit=True` or run that model in a separate `StatsForecast` object.
 
 For this particular example, we’ll use 3 windows of 24 hours.
 
