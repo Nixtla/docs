@@ -491,7 +491,6 @@
           {
             "group": "Tutorials",
             "pages": [
-              "utilsforecast/docs/tutorials/forecast_volatility.html",
               "utilsforecast/docs/tutorials/multi_objective_model_selection.html",
               "utilsforecast/docs/tutorials/rectify_strategy.html"
             ]
@@ -504,7 +503,6 @@
               "utilsforecast/date_features.html",
               "utilsforecast/evaluation.html",
               "utilsforecast/losses.html",
-              "utilsforecast/forecast_stability.html",
               "utilsforecast/plotting.html",
               "utilsforecast/data.html"
             ]
