@@ -112,7 +112,6 @@
             "group": "Model References",
             "pages": [
               "statsforecast/docs/models/adida.html",
-              "statsforecast/docs/models/arch.html",
               "statsforecast/docs/models/arima.html",
               "statsforecast/docs/models/autoarima.html",
               "statsforecast/docs/models/autoces.html",
@@ -125,7 +124,6 @@
               "statsforecast/docs/models/crostonsba.html",
               "statsforecast/docs/models/dynamicoptimizedtheta.html",
               "statsforecast/docs/models/dynamicstandardtheta.html",
-              "statsforecast/docs/models/garch.html",
               "statsforecast/docs/models/holt.html",
               "statsforecast/docs/models/holtwinters.html",
               "statsforecast/docs/models/imapa.html",
