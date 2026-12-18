@@ -477,7 +477,13 @@ metrics for the cross validation data frame.
 First import the desired error metrics from `utilsforecast.losses`. Then
 define a utility function that takes a cross-validation data frame as a
 metric and returns an evaluation data frame with the average of the
-error metric for every unique id and fitted model and all cutoffs.
+error metric for every unique id and fitted model across all cutoffs.
+
+`evaluate` returns one row per `unique_id` and `cutoff`. The function
+averages those rows by `unique_id` so that each series gets a single row
+and a single best model. Without this step, `get_best_model_forecast`
+repeats every forecast row once per cutoff, which produces duplicate
+`unique_id` and `ds` pairs and overlapping lines in the plot.
 
 ```python
 from utilsforecast.evaluation import evaluate
@@ -490,6 +496,7 @@ def evaluate_cv(df, metric):
     models = [c for c in df.columns if c not in ('unique_id', 'ds', 'cutoff', 'y')]
     evals = evaluate(df, metrics=[metric], models=models)
     evals = evals.drop('metric')
+    evals = evals.group_by('unique_id', maintain_order=True).agg(pl.col(models).mean())
     pos2model = dict(enumerate(models))
     return evals.with_columns(
         best_model=pl.concat_list(models).list.arg_min().replace_strict(pos2model)
@@ -511,30 +518,12 @@ evaluation_df = evaluate_cv(cv_df, mse)
 evaluation_df.head()
 ```
 
-| unique_id | cutoff | HoltWinters   | CrostonClassic | SeasonalNaive | HistoricAverage | DynamicOptimizedTheta | best_model       |
-|-----------|--------|---------------|----------------|---------------|-----------------|-----------------------|------------------|
-| str       | i64    | f64           | f64            | f64           | f64             | f64                   | str              |
-| "H1"      | 700    | 38009.958333  | 28751.156365   | 1517.5        | 23823.193125    | 1595.491947           | "SeasonalNaive"  |
-| "H10"     | 700    | 2617.458333   | 1429.094499    | 89.375        | 1833.382222     | 397.616596            | "SeasonalNaive"  |
-| "H100"    | 700    | 104198.5      | 80556.697053   | 8313.25       | 71869.350278    | 28936.963781          | "SeasonalNaive"  |
-| "H101"    | 700    | 19922.958333  | 6907.766752    | 13607.708333  | 9870.140347     | 107823.332195         | "CrostonClassic" |
-| "H102"    | 700    | 264394.791667 | 144611.993865  | 9206.166667   | 350475.255208   | 32221.37975           | "SeasonalNaive"  |
-
 Create a summary table with a model column and the number of series
-where that model performs best. In this case, the Arima and Seasonal
-Naive are the best models for 10 series and the Theta model should be
-used for two.
+where that model performs best.
 
 ```python
 evaluation_df['best_model'].value_counts()
 ```
-
-| best_model              | count |
-|-------------------------|-------|
-| str                     | u32   |
-| "SeasonalNaive"         | 11    |
-| "CrostonClassic"        | 1     |
-| "DynamicOptimizedTheta" | 8     |
 
 You can further explore your results by plotting the unique_ids where a
 specific model wins.
@@ -582,15 +571,6 @@ unique_id.
 prod_forecasts_df = get_best_model_forecast(forecasts_df, evaluation_df)
 prod_forecasts_df.head()
 ```
-
-| unique_id | ds  | best_model | best_model-lo-90 | best_model-hi-90 |
-|-----------|-----|------------|------------------|------------------|
-| str       | i64 | f64        | f64              | f64              |
-| "H1"      | 749 | 635.0      | 566.036734       | 703.963266       |
-| "H1"      | 749 | 592.701851 | 577.67728        | 611.652639       |
-| "H1"      | 750 | 572.0      | 503.036734       | 640.963266       |
-| "H1"      | 750 | 525.589117 | 505.449755       | 546.621805       |
-| "H1"      | 751 | 532.0      | 463.036734       | 600.963266       |
 
 Plot the results.
 
