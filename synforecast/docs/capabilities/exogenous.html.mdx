@@ -14,9 +14,16 @@ model’s covariate handling end to end, all reproducible from the seed.
 >     encodings, added frequency-aware.
 > 2.  **Pattern-injection flags** — binary `anomaly_flag` /
 >     `changepoint_flag` / `missing_flag` columns marking exactly where
->     each injected pattern landed (ground-truth labels for detectors).
+>     each injected pattern landed: ground-truth labels for detectors,
+>     and informative covariates for a forecaster.
 > 3.  **Correlated exogenous** — numeric columns statistically tied to
 >     the target series.
+
+> **Covariates with known structure**
+>
+> For groups where sampled covariates drive a target, with known-future
+> and past-only roles, distractors and the true relation recorded per
+> group, see [covariate groups](./groups.html).
 
 ```python
 import matplotlib.pyplot as plt
@@ -223,14 +230,14 @@ the target series. Three methods are available:
 | `lagged_copy`      | Shifted copy of the target series with additive noise  |
 | `trend_following`  | Moving-average smoothing of the target                 |
 
-> **These are derived from the target**
+> **Informative by design**
 >
 > Each correlated column is computed *from* `y` — a correlated draw, a
 > lagged copy, or a smoothed trend — so it carries information about the
-> target by construction. That is exactly what you want when testing
-> whether a model can exploit covariates. But treat them accordingly: a
-> `lagged_copy` with `lag=7` is only a leak-free feature for a real
-> forecast if the lag exceeds the forecast horizon.
+> target by construction. That is the point: supplied as future-known
+> covariates, these columns (like the pattern flags above) teach a model
+> to look at covariates because they contain information about the
+> target.
 
 ```python
 gen = RandomWalkGenerator(engine="polars", **{

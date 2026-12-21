@@ -560,7 +560,7 @@
                 "pages": [
                   "synforecast/docs/capabilities/balanced_pool.html",
                   "synforecast/docs/capabilities/dataset.html",
-                  "synforecast/docs/capabilities/multivariatize.html"
+                  "synforecast/docs/capabilities/groups.html"
                 ]
               },
               {
@@ -669,6 +669,7 @@
               "synforecast/composition.html",
               "synforecast/core.html",
               "synforecast/exogenous.html",
+              "synforecast/groups.html",
               "synforecast/overlays.html",
               "synforecast/dataset.html",
               "synforecast/evaluation.html",
