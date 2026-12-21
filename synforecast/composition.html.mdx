@@ -143,7 +143,7 @@ future release.
 ### `pretraining_pool`
 
 ```python
-pretraining_pool(min_length=256, max_length=1024, freq='D', seed=42, include_interpretable=True, n_meta_variants=3, seasonal_period=None, include_seasonal=False, members=None, include_extended=False, overlay_seed=None, calendar_rate=0.0, observability_rate=0.0, **base_kwargs)
+pretraining_pool(min_length=256, max_length=1024, freq='D', seed=42, include_interpretable=True, n_meta_variants=3, seasonal_period=None, include_seasonal=False, members=None, include_extended=False, overlay_seed=None, calendar_rate=0.0, observability_rate=0.0, halt_rate=0.0, peak_calendar_rate=0.0, step_cycle_rate=0.0, **base_kwargs)
 ```
 
 Create a breadth-maximizing pool for foundation-model pretraining.
@@ -179,6 +179,9 @@ Name | Type | Description | Default
 `overlay_seed` | <code>[int](#int) \| None</code> | When set, each built entry gets the overlays that :func:`pretraining_overlays` draws from ``(overlay_seed, index)``, so a member built alone matches the full pool's entry. Drawn stages only fill the stages an entry leaves off, and entries that define their own changepoints or anomalies take no drawn ones. Default None, which adds no overlays. | <code>None</code>
 `calendar_rate` | <code>[float](#float)</code> | Probability that an entry also gets a calendar drawn by :func:`calendar_overlays` from its own stream of ``(overlay_seed, index)``, so pools at rate 0 are unchanged. Requires ``overlay_seed``. Default 0.0. | <code>0.0</code>
 `observability_rate` | <code>[float](#float)</code> | Probability that an entry gets a waveform and observation configuration drawn by :func:`observability_overlays` from its own stream of ``(overlay_seed, index)``, with periods up to a third of ``min_length`` (between 12 and 720 steps). The draw replaces the entry's drawn base weight, waveform, observation, changepoint, anomaly and missing-data stages. Pools at rate 0 are unchanged. Requires ``overlay_seed``. Default 0.0. | <code>0.0</code>
+`halt_rate` | <code>[float](#float)</code> | Probability that an entry also gets a halt drawn by :func:`halt_overlays` from its own stream of ``(overlay_seed, index)``, on top of any other drawn stages. Pools at rate 0 are unchanged. Requires ``overlay_seed``. Default 0.0. | <code>0.0</code>
+`peak_calendar_rate` | <code>[float](#float)</code> | Probability that a sub-daily entry with a drawn calendar gets its time-of-day profile replaced by a peaked one from :func:`peak_calendar_overlays`, from its own stream of ``(overlay_seed, index)``. Pools at rate 0 are unchanged. Requires ``overlay_seed``. Default 0.0. | <code>0.0</code>
+`step_cycle_rate` | <code>[float](#float)</code> | Probability that a sub-daily entry gets a smooth cycle with its period in steps from :func:`step_cycle_overlays`, sized to ``min_length``, from its own stream of ``(overlay_seed, index)``. Pools at rate 0 are unchanged. Requires ``overlay_seed``. Default 0.0. | <code>0.0</code>
 `**base_kwargs` | <code>[Any](#typing.Any)</code> | Additional keyword arguments passed to all generators (e.g., engine, id_col, time_col, target_col). | <code>&#123;&#125;</code>
 
 **Returns:**
@@ -341,6 +344,106 @@ Name | Type | Description | Default
 Type | Description
 ---- | -----------
 <code>[OverlayConfig](#synforecast.overlays.OverlayConfig)</code> | The drawn stages; the calendar is left off.
+
+
+### `halt_overlays`
+
+```python
+halt_overlays(rng)
+```
+
+Draw one random halt for a pretraining series: the signal stops and a steady state persists.
+
+Teaches that activity can stop and stay stopped, as when a sensor
+freezes, a machine switches off or a cycle ends, and also that a stop can
+be temporary. The stop position is uniform in [0.2, 0.97] of each series,
+so the steady state covers between 3% and 80% of it. The state is
+
+- freeze (probability 0.4): the last reading before the stop repeats;
+- level (0.3): a constant at a fraction of the series' range, uniform in
+  [0, 0.2] (an off state near the floor) with probability 0.7, otherwise
+  uniform in [0, 1];
+- calm (0.3): the mean of the 8-64 steps before the stop, plus noise of
+  log-uniform [0.002, 0.1] standard deviations.
+
+The state lasts to the end of the series with probability 0.6; otherwise
+the signal resumes after a log-uniform 16-512 steps.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`rng` | <code>[Generator](#numpy.random.Generator)</code> | Random stream that determines the configuration. | *required*
+
+**Returns:**
+
+Type | Description
+---- | -----------
+<code>[Halt](#synforecast.overlays.Halt)</code> | The drawn halt stage.
+
+
+### `peak_calendar_overlays`
+
+```python
+peak_calendar_overlays(rng, calendar, steps_per_day)
+```
+
+Replace the time-of-day profile of a drawn calendar with a peaked one (rush hours, load peaks).
+
+Keeps the calendar's mode, amplitude, swing and weekly component. The time-of-day cycle becomes a
+``levels`` profile with one bin per step of the day from :func:`_bump_profile`, so every step reads
+exactly one bin of a grid-aligned series. With probability 0.3 (and at most 10,000 bins per week) one
+weekly ``levels`` cycle replaces both the time-of-day and the weekly cycle instead, so weekends change
+the shape of the day: weekdays keep the peaked profile, weekends get it scaled by uniform [0, 0.4]
+(half of these draws) or a single midday bump. The new time-of-day cycle takes the old one's position,
+so the weekly cycle keeps its own random stream.
+
+Peak positions, widths and heights are drawn once per entry, so the series of an entry share their rush
+hours. Each series adds its own normal noise to every bin, of standard deviation 0.1 of the profile's
+peak deviation from its mean (the cycle's ``jitter``), so the series do not share an identical day.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`rng` | <code>[Generator](#numpy.random.Generator)</code> | Random stream that determines the profile. | *required*
+`calendar` | <code>[Calendar](#synforecast.overlays.Calendar)</code> | The calendar drawn by :func:`calendar_overlays`. | *required*
+`steps_per_day` | <code>[int](#int)</code> | Steps per day of the series' frequency, at least 2. | *required*
+
+**Returns:**
+
+Type | Description
+---- | -----------
+<code>[Calendar](#synforecast.overlays.Calendar)</code> | The calendar with the peaked profile.
+
+
+### `step_cycle_overlays`
+
+```python
+step_cycle_overlays(rng, calendar, length)
+```
+
+Add a smooth cycle whose period is in steps, long enough to need many patches and short enough to repeat.
+
+The period is log-uniform in [96, min(400, (length - 1024) / 4)] steps, so at least four repeats remain
+before a 1,024-step forecast horizon; the profile is Fourier with 2-5 harmonics. On a drawn calendar the
+cycle is appended with twice the existing weights' sum, so it makes two thirds of the combined profile and
+the existing cycles one third; amplitude, mode and swing stay. Without a calendar it gets its own,
+with :func:`calendar_overlays`' mode, amplitude and swing ranges. Series shorter than 1,408 steps get none.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`rng` | <code>[Generator](#numpy.random.Generator)</code> | Random stream that determines the cycle. | *required*
+`calendar` | <code>[Calendar](#synforecast.overlays.Calendar) \| None</code> | The entry's drawn calendar, or None. | *required*
+`length` | <code>[int](#int)</code> | Series length in steps. | *required*
+
+**Returns:**
+
+Type | Description
+---- | -----------
+<code>[Calendar](#synforecast.overlays.Calendar) \| None</code> | The calendar with the step cycle, or ``calendar`` unchanged when the series is too short.
 
 
 ### `seasonal_pool`

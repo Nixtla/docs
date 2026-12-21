@@ -1,6 +1,6 @@
 ---
 title: Overlays
-description: Calendar cycles, waveforms, changepoints, anomalies, observation effects and missing data
+description: Calendar cycles, waveforms, changepoints, anomalies, halts, observation effects and missing data
 ---
 
 ### `OverlayConfig`
@@ -18,6 +18,7 @@ Name | Type | Description | Default
 `waveform` |  | A sharp-edged template with its period in steps. | *required*
 `changepoints` |  | Structural breaks. | *required*
 `anomalies` |  | Spikes, dips and level shifts. | *required*
+`halt` |  | The signal stopping and a steady state replacing it. | *required*
 `observation` |  | Saturation, quantization, sample-and-hold, frozen readings. | *required*
 `missing` |  | Missing values. | *required*
 
@@ -60,6 +61,12 @@ fill(other)
 ```
 
 A copy with every stage that is off here taken from ``other``.
+
+#### `OverlayConfig.halt`
+
+```python
+halt: Halt | None = None
+```
 
 #### `OverlayConfig.missing`
 
@@ -517,6 +524,72 @@ spike_magnitude: float = 10.0
 
 ```python
 types: list[AnomalyType] = Field(default_factory=(lambda: list[AnomalyType](['spike', 'dip'])), min_length=1)
+```
+
+
+### `Halt`
+
+Bases: <code>[_Spec](#synforecast.overlays._Spec)</code>
+
+The signal stops at a random step and a steady state replaces it.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`state` |  | 'freeze' repeats the last reading before the stop; 'level' holds a constant ``level`` of the way from the series' minimum (0) to its maximum (1), both taken without the anomaly locations so a spike or dip does not move the level; 'calm' holds the mean of the ``window`` steps before the stop, plus normal noise of ``noise`` standard deviations. | *required*
+`start` |  | Range of the relative stop position, drawn uniformly per series. | *required*
+`duration` |  | Steps the steady state lasts before the signal resumes; None lasts to the end of the series. | *required*
+`level` |  | Held level for 'level', as a fraction of the series' range. | *required*
+`noise` |  | Noise for 'calm', in standard deviations of the series entering this stage. | *required*
+`window` |  | Steps before the stop whose mean 'calm' holds. | *required*
+
+Missing values stay missing. Anomaly and changepoint labels inside the
+steady state are dropped, so ``anomaly_flags`` and the changepoint flags
+never mark a held step. The halt draws from its own seed stream, but
+the observation stage that follows sizes its floor, cap and grid on the
+whole series, so a halt can change observation effects before it too.
+
+#### `Halt.duration`
+
+```python
+duration: int | None = Field(default=None, ge=1)
+```
+
+#### `Halt.level`
+
+```python
+level: float = Field(default=0.0, ge=0, le=1)
+```
+
+#### `Halt.model_config`
+
+```python
+model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
+```
+
+#### `Halt.noise`
+
+```python
+noise: float = Field(default=0.0, ge=0)
+```
+
+#### `Halt.start`
+
+```python
+start: tuple[float, float] = (0.5, 0.9)
+```
+
+#### `Halt.state`
+
+```python
+state: HaltState = 'freeze'
+```
+
+#### `Halt.window`
+
+```python
+window: int = Field(default=32, ge=1)
 ```
 
 
