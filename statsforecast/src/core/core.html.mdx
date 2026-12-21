@@ -188,6 +188,47 @@ Type | Description
 ---- | -----------
 <code>[DataFrame](#utilsforecast.compat.DataFrame)</code> | DataFrame with cross-validation results including series identifiers, cutoff dates (last training observation), forecast dates, actual values, and predictions from each model for all windows.
 
+#### `StatsForecast.forecast_fitted_values`
+
+```python
+forecast_fitted_values()
+```
+
+Retrieve in-sample predictions from the last call to `forecast()`.
+
+Call `forecast()` with `fitted=True` first. Otherwise this method raises an exception. Retrieve the values before calling another method that prepares training data on the same instance, such as `fit` or `cross_validation`.
+
+**Returns:**
+
+Type | Description
+---- | -----------
+<code>[DataFrame](#utilsforecast.compat.DataFrame)</code> | DataFrame with the series identifiers, timestamps, target values, and one column of fitted values per model.
+
+#### `StatsForecast.cross_validation_fitted_values`
+
+```python
+cross_validation_fitted_values()
+```
+
+Retrieve in-sample predictions for each cross-validation window from the last call to `cross_validation()`.
+
+Call `cross_validation()` with `fitted=True` first. Otherwise this method raises an exception. Each window's models produce fitted values on that window's training data, so the output contains one set of rows per window, identified by the `cutoff` column.
+
+**Returns:**
+
+Type | Description
+---- | -----------
+<code>[DataFrame](#utilsforecast.compat.DataFrame)</code> | DataFrame with the series identifiers, timestamps, `cutoff`, target values, and one column of fitted values per model.
+
+To compute training residuals per window, subtract each model column from the target column:
+
+```python
+cv_df = sf.cross_validation(df=df, h=24, n_windows=3, step_size=24, fitted=True)
+insample_df = sf.cross_validation_fitted_values()
+for model in ['AutoETS', 'Naive']:
+    insample_df[f'{model}_residual'] = insample_df['y'] - insample_df[model]
+```
+
 #### `StatsForecast.plot`
 
 ```python
