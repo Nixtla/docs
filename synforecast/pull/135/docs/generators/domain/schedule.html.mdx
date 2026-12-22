@@ -1,0 +1,85 @@
+---
+title: Schedules
+---
+
+A schedule repeats every day or week in whole units: staff on shift,
+open counters, planned machines. `ScheduleGenerator` draws integer
+levels that repeat every `period` steps.
+
+> **The model**
+>
+> The period is cut at random into segments. One segment runs at the
+> peak; every other one is closed (0) with probability `p_closed`, or
+> runs at a uniform share of the peak, rounded to an integer. With
+> probability `p_change` the peak is redrawn once, at a random time.
+
+```python
+import matplotlib.pyplot as plt
+
+from synforecast.generators import ScheduleGenerator
+```
+
+## Segments, closed hours and peak changes
+
+```python
+variants = {
+    "open all day": ScheduleGenerator(
+        engine="polars", min_length=240, max_length=240, freq="h", period=24, segments=(5, 5),
+        p_closed=0, p_change=0, seed=42,
+    ),
+    "closed segments": ScheduleGenerator(
+        engine="polars", min_length=240, max_length=240, freq="h", period=24, segments=(5, 5),
+        p_closed=0.5, p_change=0, seed=42,
+    ),
+    "the peak changes once": ScheduleGenerator(
+        engine="polars", min_length=240, max_length=240, freq="h", period=24, segments=(5, 5),
+        peak=(4, 12), p_closed=0, p_change=1, seed=42,
+    ),
+}
+fig, axes = plt.subplots(len(variants), 1, figsize=(12, 1.9 * len(variants)), sharex=True)
+for ax, (title, generator) in zip(axes, variants.items(), strict=True):
+    df = generator.generate(n_series=1)
+    ax.step(df["ds"].to_list(), df["y"].to_list(), where="post", linewidth=1)
+    ax.set(ylabel="Level", title=title)
+axes[-1].set_xlabel("Timestamp")
+plt.tight_layout()
+plt.show()
+```
+
+![](./schedule_files/figure-markdown_strict/cell-3-output-1.png)
+
+## Use as a covariate
+
+A schedule makes a natural known-future covariate.
+
+```python
+from synforecast import GeneratorSpec, GroupPrior, RegressionSpec
+
+spec = GeneratorSpec(generator=ScheduleGenerator, support="count", params={"peak": (4, 12)})
+prior = GroupPrior(
+    mechanism=RegressionSpec(driver_pool=[spec], p_null=0.0, n_covariates=(1, 1)),
+    length=(240, 240),
+)
+group = prior.sample(n_groups=1, seed=4)[0]
+fig, axes = plt.subplots(2, 1, figsize=(12, 4), sharex=True)
+axes[0].plot(group.timestamps, group.values[group.target_index], color="black", linewidth=1)
+axes[0].set_ylabel("target")
+axes[1].step(group.timestamps, group.values[group.covariate_indices[0]], color="crimson", where="post", linewidth=1)
+axes[1].set_ylabel("covariate")
+plt.tight_layout()
+plt.show()
+```
+
+![](./schedule_files/figure-markdown_strict/cell-4-output-1.png)
+
+> **Related generators**
+>
+> -   [Step](./step.html): levels without a fixed period.
+> -   [Seasonal](../statistical/seasonal.html): smooth periodic
+>     patterns.
+> -   [Covariate groups](../../capabilities/groups.html): targets that
+>     respond to covariates like these.
+>
+> Full parameters are in the [generator
+> reference](https://github.com/Nixtla/synforecast/blob/main/GENERATORS.md).
+

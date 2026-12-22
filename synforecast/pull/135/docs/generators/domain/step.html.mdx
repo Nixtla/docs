@@ -1,0 +1,95 @@
+---
+title: Steps
+---
+
+Many inputs are held at a level until someone changes them: a setpoint,
+a switch, a number of machines, a tariff. `StepGenerator` draws such
+piecewise-constant series.
+
+> **The model**
+>
+> A level holds for a geometric time with mean $h$, drawn once per
+> series from `hold`, and then a new level is drawn. `levels` sets the
+> distribution: `normal` $\mathcal{N}(0, \sigma^2)$, `binary` (0 or 1),
+> `walk` (a random walk), or `lognormal`
+> $\exp(\mathcal{N}(0, \sigma^2))$. `ramp` replaces each jump by a
+> linear ramp.
+
+```python
+import matplotlib.pyplot as plt
+
+from synforecast.generators import StepGenerator
+```
+
+## Level distributions and ramps
+
+```python
+variants = {
+    "normal": StepGenerator(
+        engine="polars", min_length=480, max_length=480, freq="h", hold=(40, 40),
+        seed=42,
+    ),
+    "binary": StepGenerator(
+        engine="polars", min_length=480, max_length=480, freq="h", hold=(40, 40),
+        levels="binary", seed=42,
+    ),
+    "walk": StepGenerator(
+        engine="polars", min_length=480, max_length=480, freq="h", hold=(40, 40),
+        levels="walk", seed=42,
+    ),
+    "lognormal": StepGenerator(
+        engine="polars", min_length=480, max_length=480, freq="h", hold=(40, 40),
+        levels="lognormal", level_std=0.4, seed=42,
+    ),
+    "normal with ramps": StepGenerator(
+        engine="polars", min_length=480, max_length=480, freq="h", hold=(40, 40),
+        ramp=(12, 12), seed=42,
+    ),
+}
+fig, axes = plt.subplots(len(variants), 1, figsize=(12, 1.6 * len(variants)), sharex=True)
+for ax, (title, generator) in zip(axes, variants.items(), strict=True):
+    df = generator.generate(n_series=1)
+    ax.step(df["ds"].to_list(), df["y"].to_list(), where="post", linewidth=1)
+    ax.set(ylabel="y", title=title)
+axes[-1].set_xlabel("Timestamp")
+plt.tight_layout()
+plt.show()
+```
+
+![](./step_files/figure-markdown_strict/cell-3-output-1.png)
+
+## Use as a covariate
+
+Positive levels can also act as a capacity that caps the target: see
+`RegressionSpec(p_capacity=...)`.
+
+```python
+from synforecast import GeneratorSpec, GroupPrior, RegressionSpec
+
+spec = GeneratorSpec(generator=StepGenerator, support="nonnegative", params={"levels": "lognormal"})
+prior = GroupPrior(
+    mechanism=RegressionSpec(driver_pool=[spec], p_null=0.0, n_covariates=(1, 1)),
+    length=(240, 240),
+)
+group = prior.sample(n_groups=1, seed=4)[0]
+fig, axes = plt.subplots(2, 1, figsize=(12, 4), sharex=True)
+axes[0].plot(group.timestamps, group.values[group.target_index], color="black", linewidth=1)
+axes[0].set_ylabel("target")
+axes[1].step(group.timestamps, group.values[group.covariate_indices[0]], color="crimson", where="post", linewidth=1)
+axes[1].set_ylabel("covariate")
+plt.tight_layout()
+plt.show()
+```
+
+![](./step_files/figure-markdown_strict/cell-4-output-1.png)
+
+> **Related generators**
+>
+> -   [Event](./event.html): on/off events.
+> -   [Schedule](./schedule.html): levels that repeat every period.
+> -   [Covariate groups](../../capabilities/groups.html): targets that
+>     respond to covariates like these.
+>
+> Full parameters are in the [generator
+> reference](https://github.com/Nixtla/synforecast/blob/main/GENERATORS.md).
+

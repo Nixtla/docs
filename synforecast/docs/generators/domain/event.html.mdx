@@ -1,0 +1,90 @@
+---
+title: Events
+---
+
+An event series is 0 at rest and takes the event’s *depth* while the
+event lasts: a promotion, a holiday, a closure, a maintenance window. It
+is mainly a covariate, something people decide or schedule, rather than
+a target.
+
+> **The model**
+>
+> Off and on runs alternate, with geometric lengths. For a mean event
+> length $d$ and a share $s$ of active steps, the mean off run is
+> $d\,(1-s)/s$ steps, and at least one. Each series draws its own $s$
+> and $d$; each event draws its own depth. With `period` set, events
+> recur at fixed intervals instead.
+
+```python
+import matplotlib.pyplot as plt
+
+from synforecast.generators import EventGenerator
+```
+
+## Flags, depths and recurring events
+
+The default is a 0/1 flag. A `depth` range gives every event its own
+size, such as a discount, and `period` makes events recur.
+
+```python
+variants = {
+    "flag": EventGenerator(
+        engine="polars", min_length=240, max_length=240, freq="h",
+        active_share=(0.1, 0.1), duration=(6, 6), seed=42,
+    ),
+    "depth per event": EventGenerator(
+        engine="polars", min_length=240, max_length=240, freq="h",
+        active_share=(0.1, 0.1), duration=(6, 6), depth=(0.1, 0.5), seed=42,
+    ),
+    "recurring": EventGenerator(
+        engine="polars", min_length=240, max_length=240, freq="h",
+        period=24, duration=(4, 4), seed=42,
+    ),
+}
+fig, axes = plt.subplots(len(variants), 1, figsize=(12, 1.9 * len(variants)), sharex=True)
+for ax, (title, generator) in zip(axes, variants.items(), strict=True):
+    df = generator.generate(n_series=1)
+    ax.step(df["ds"].to_list(), df["y"].to_list(), where="post", linewidth=1)
+    ax.set(ylabel="y", title=title)
+axes[-1].set_xlabel("Timestamp")
+plt.tight_layout()
+plt.show()
+```
+
+![](./event_files/figure-markdown_strict/cell-3-output-1.png)
+
+## Use as a covariate
+
+Wrap the generator in a `GeneratorSpec`. `scale="unit"` sizes the effect
+per unit of the flag, so an event that is absent from the calibration
+window still has a sensible effect.
+
+```python
+from synforecast import GeneratorSpec, GroupPrior, RegressionSpec
+
+spec = GeneratorSpec(generator=EventGenerator, positive=True, scale="unit")
+prior = GroupPrior(
+    mechanism=RegressionSpec(driver_pool=[spec], p_null=0.0, n_covariates=(1, 1)),
+    length=(240, 240),
+)
+group = prior.sample(n_groups=1, seed=4)[0]
+fig, axes = plt.subplots(2, 1, figsize=(12, 4), sharex=True)
+axes[0].plot(group.timestamps, group.values[group.target_index], color="black", linewidth=1)
+axes[0].set_ylabel("target")
+axes[1].step(group.timestamps, group.values[group.covariate_indices[0]], color="crimson", where="post", linewidth=1)
+axes[1].set_ylabel("covariate")
+plt.tight_layout()
+plt.show()
+```
+
+![](./event_files/figure-markdown_strict/cell-4-output-1.png)
+
+> **Related generators**
+>
+> -   [Step](./step.html): levels that hold, then change.
+> -   [Covariate groups](../../capabilities/groups.html): targets that
+>     respond to covariates like these.
+>
+> Full parameters are in the [generator
+> reference](https://github.com/Nixtla/synforecast/blob/main/GENERATORS.md).
+

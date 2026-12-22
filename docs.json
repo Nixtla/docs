@@ -640,7 +640,11 @@
                   "synforecast/docs/generators/domain/state_space.html",
                   "synforecast/docs/generators/domain/daily_active_users.html",
                   "synforecast/docs/generators/domain/vital_signs.html",
-                  "synforecast/docs/generators/domain/clickstream.html"
+                  "synforecast/docs/generators/domain/clickstream.html",
+                  "synforecast/docs/generators/domain/event.html",
+                  "synforecast/docs/generators/domain/step.html",
+                  "synforecast/docs/generators/domain/price.html",
+                  "synforecast/docs/generators/domain/schedule.html"
                 ]
               },
               {

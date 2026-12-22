@@ -389,6 +389,36 @@ plt.show()
 
 ![](./augmentation_files/figure-markdown_strict/cell-13-output-1.png)
 
+## Covariates with known effects
+
+`CovariateEffects` keeps every observed series as it is and adds the
+effect of generated covariates, which become the columns
+`exog_0, exog_1, ...`. The dynamics are real and the relation is known,
+which makes it a test of whether a model uses its covariates. Some
+copies have only uninformative covariates. The effects come from a
+[`RegressionSpec`](./groups.html).
+
+```python
+from synforecast import CovariateEffects
+
+with_covariates = CovariateEffects(seed=0, n_augment=2).apply(df)
+print(with_covariates["unique_id"].unique().sort().to_list())
+with_covariates.filter(pl.col("unique_id") == "series_0_cov_0").head()
+```
+
+```shell
+['series_0', 'series_0_cov_0', 'series_0_cov_1']
+```
+
+| unique_id        | ds                  | y         | exog_0    | exog_1    | exog_2    | exog_3    | exog_4 | exog_5    |
+|------------------|---------------------|-----------|-----------|-----------|-----------|-----------|--------|-----------|
+| cat              | datetime\[μs\]      | f64       | f64       | f64       | f64       | f64       | f64    | f64       |
+| "series_0_cov_0" | 2020-01-01 00:00:00 | 2.109141  | -1.02758  | 0.071622  | -0.326972 | -0.328065 | 7.0    | -0.128842 |
+| "series_0_cov_0" | 2020-01-01 01:00:00 | 0.34257   | -1.036181 | -0.667359 | 0.542631  | 5.25374   | 6.0    | 0.448823  |
+| "series_0_cov_0" | 2020-01-01 02:00:00 | -0.169902 | -1.041388 | -0.412265 | -0.144195 | 1.514792  | 6.0    | 0.480065  |
+| "series_0_cov_0" | 2020-01-01 03:00:00 | 1.708738  | -1.041123 | -0.993908 | -1.100406 | 0.909379  | 7.0    | 0.026378  |
+| "series_0_cov_0" | 2020-01-01 04:00:00 | 3.011335  | -1.033273 | 0.839363  | -1.3639   | 0.355704  | 2.0    | -0.436927 |
+
 ## Low-Level API - apply_series
 
 For fine-grained control, use the low-level API to augment individual

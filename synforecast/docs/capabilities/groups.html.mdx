@@ -10,7 +10,7 @@ is either known in the future (`"future"`) or observed only up to the
 forecast origin (`"past"`), and the ground truth of each group comes
 back as a recipe.
 
-> **Four mechanisms**
+> **Five mechanisms**
 >
 > -   **`RegressionSpec`**: one target caused by sampled covariates
 >     through a random structural regression (lags, nonlinear edges,
@@ -23,9 +23,13 @@ back as a recipe.
 >     multivariatizer).
 > -   **`VARXSpec`**: a linear VAR panel of targets driven by
 >     regressors, with an oracle forecast.
+> -   **`EnergySpec`**: load, solar, wind power or price driven by the
+>     latent weather of one site.
 
 Everything is causal: a discarded burn-in window absorbs lags and
-filters and fixes all scaling, so no future value shapes the past.
+filters and fixes all scaling, so no future value shapes the past,
+unless you ask for effects that anticipate a covariate or for forecasts
+of the target.
 
 ```python
 import matplotlib.pyplot as plt
@@ -72,12 +76,12 @@ df.head()
 
 | group_id | unique_id | ds                  | y         | role   |
 |----------|-----------|---------------------|-----------|--------|
-| i64      | str       | datetime\[ns\]      | f64       | str    |
-| 0        | "0_0"     | 2000-01-01 00:00:00 | -0.671502 | "past" |
-| 0        | "0_0"     | 2000-01-02 00:00:00 | 0.709447  | "past" |
-| 0        | "0_0"     | 2000-01-03 00:00:00 | 0.513848  | "past" |
-| 0        | "0_0"     | 2000-01-04 00:00:00 | 0.457897  | "past" |
-| 0        | "0_0"     | 2000-01-05 00:00:00 | 1.290752  | "past" |
+| i64      | str       | datetime\[μs\]      | f64       | str    |
+| 0        | "0_0"     | 2000-01-01 00:00:00 | -0.917146 | "past" |
+| 0        | "0_0"     | 2000-01-02 00:00:00 | 1.754346  | "past" |
+| 0        | "0_0"     | 2000-01-03 00:00:00 | -0.480414 | "past" |
+| 0        | "0_0"     | 2000-01-04 00:00:00 | 0.551301  | "past" |
+| 0        | "0_0"     | 2000-01-05 00:00:00 | 0.427706  | "past" |
 
 ## Inspect the ground truth
 
@@ -146,6 +150,131 @@ plt.show()
 
 ![](./groups_files/figure-markdown_strict/cell-5-output-1.png)
 
+## Richer covariate relations
+
+`RegressionSpec` has options for relations beyond lagged regression, all
+off by default. They cover effects that anticipate or outlast their
+cause (`p_lead`, `p_rebound`, `p_oscillation`, `p_modulation`), rules on
+the target (`p_closure`, `p_capacity`), covariates that are forecasts
+rather than realized values (`p_issued`, `p_target_forecast`) and count
+targets (`p_count`). `horizon` draws a forecast origin per group; errors
+of issued forecasts grow after it.
+
+`event_driver_pool()` holds covariates that people set or schedule:
+[events](../generators/domain/event.html),
+[steps](../generators/domain/step.html),
+[prices](../generators/domain/price.html) and
+[schedules](../generators/domain/schedule.html).
+
+```python
+from synforecast import default_driver_pool, event_driver_pool, retail_regression
+
+rich = GroupPrior(
+    mechanism=RegressionSpec(
+        driver_pool=[*default_driver_pool(), *event_driver_pool(period=24)],
+        p_lead=0.2,
+        max_lead=12,
+        p_rebound=0.2,
+        p_closure=0.1,
+        p_capacity=0.1,
+        p_issued=0.3,
+        p_target_forecast=0.1,
+    ),
+    length=(256, 512),
+    horizon=(24, 48),
+)
+rich_batch = rich.sample(n_groups=200, seed=0)
+kinds = [term["kind"] for g in rich_batch for term in g.recipe["terms"]]
+{kind: kinds.count(kind) for kind in sorted(set(kinds))}
+```
+
+```shell
+{'abs_sqrt': 26,
+ 'capacity': 9,
+ 'gate': 7,
+ 'hinge': 34,
+ 'linear': 146,
+ 'product': 7,
+ 'quadratic': 37,
+ 'saturating': 47,
+ 'signed_sqrt': 23,
+ 'switch': 18,
+ 'threshold': 26}
+```
+
+`retail_regression()` combines these options for sales: prices with a
+negative elasticity, promotions, closures and counts.
+
+```python
+retail = GroupPrior(mechanism=retail_regression(), length=(180, 180), freq="D", horizon=(28, 28))
+group = next(
+    g for g in retail.sample(n_groups=200, seed=3)
+    if len(g.roles) == 4
+    and any("Price" in c["spec"]["generator"] and c["informative"] for c in g.recipe["channels"][1:])
+    and sum(c["informative"] for c in g.recipe["channels"][1:]) == 2
+    and np.ptp(g.values[g.covariate_indices], axis=1).min() > 0
+)
+fig, axes = plt.subplots(len(group.roles), 1, figsize=(11, 1.6 * len(group.roles)), sharex=True)
+for ax, entry in zip(axes, group.recipe["channels"], strict=True):
+    ax.step(group.timestamps, group.values[entry["channel"]], where="post", linewidth=0.9,
+            color="black" if entry["kind"] == "target" else "crimson" if entry["informative"] else "grey")
+    label = "sales" if entry["kind"] == "target" else entry["spec"]["generator"].rsplit(".", 1)[-1].removesuffix("Generator").lower()
+    ax.set_ylabel(label, fontsize=8)
+    ax.axvline(group.timestamps[group.origin], color="grey", linewidth=0.8, linestyle="--")
+axes[0].set_title("Sales with informative (red) and distractor (grey) covariates; the dashed line is the forecast origin")
+plt.tight_layout()
+plt.show()
+```
+
+![](./groups_files/figure-markdown_strict/cell-7-output-1.png)
+
+## Weather-driven energy
+
+`EnergySpec` draws the cloud cover, temperature and wind of one site and
+lets load, solar power, wind power or the price respond to them.
+Known-future covariates are weather forecasts, past-only ones are
+measurements.
+
+```python
+from synforecast import EnergySpec
+
+energy = GroupPrior(
+    mechanism=EnergySpec(targets=("solar",), n_covariates=(2, 2), n_distractors=(0, 0)),
+    length=(24 * 10, 24 * 10),
+    freq="h",
+    horizon=(48, 48),
+)
+group = energy.sample(n_groups=1, seed=0)[0]
+fig, axes = plt.subplots(3, 1, figsize=(11, 5), sharex=True)
+for ax, entry in zip(axes, group.recipe["channels"], strict=True):
+    ax.plot(group.timestamps, group.values[entry["channel"]], linewidth=0.9, color="black" if entry["role"] == "target" else "crimson")
+    ax.set_ylabel(f"{entry['variable']} ({entry['role']})", fontsize=8)
+    ax.axvline(group.timestamps[group.origin], color="grey", linewidth=0.8, linestyle="--")
+plt.tight_layout()
+plt.show()
+```
+
+![](./groups_files/figure-markdown_strict/cell-8-output-1.png)
+
+## Known effects on real series
+
+`sample_onto` keeps given series as the base and adds sampled covariate
+effects, so the dynamics are real and the relation to the covariates is
+known. For a DataFrame use the [`CovariateEffects`](./augmentation.html)
+augmenter.
+
+```python
+rng = np.random.default_rng(0)
+observed = [100 + np.cumsum(rng.normal(size=200)) for _ in range(3)]
+onto = GroupPrior(mechanism=RegressionSpec(p_multiplicative=0.0)).sample_onto(observed, seed=0, components=True)
+group = onto[0]
+np.allclose(group.components["base"], observed[0]), group.roles
+```
+
+```shell
+(True, ('past', 'past', 'past', 'past', 'future', 'past', 'target'))
+```
+
 ## Coupled channels
 
 `CoupledSpec` turns one base generator into cross-dependent channels:
@@ -178,7 +307,7 @@ np.corrcoef(panel.values).round(2)
 
 ```
 
-![](./groups_files/figure-markdown_strict/cell-7-output-1.png)
+![](./groups_files/figure-markdown_strict/cell-11-output-1.png)
 
 ```shell
 array([[ 1.  ,  0.21, -0.11, -0.08],
@@ -218,7 +347,7 @@ plt.show()
 
 ```
 
-![](./groups_files/figure-markdown_strict/cell-8-output-1.png)
+![](./groups_files/figure-markdown_strict/cell-12-output-1.png)
 
 ## Covariate-extraction probes
 

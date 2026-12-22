@@ -561,6 +561,91 @@ Type | Description
 <code>[RuntimeError](#RuntimeError)</code> | If a FitAndSimulate generator fails and ``on_error='raise'`` (the default).
 
 
+### `CovariateEffects`
+
+Bases: <code>[BaseAugmenter](#synforecast.augment.BaseAugmenter)</code>
+
+Add generated covariates with known effects to observed series.
+
+Every copy keeps its source series as the base and adds the effect of
+covariates sampled by a :class:`~synforecast.RegressionSpec`, so the
+dynamics are real and the relation to the covariates is known: a way to
+test, or teach, the use of covariates on real data. Copies are named
+``"{original_id}_cov_{i}"``. The covariates are added as columns
+``exog_0, exog_1, ...``; copies with fewer covariates, and the original
+rows, are null there. Some copies have no informative covariate
+(``mechanism.p_null``) and equal their source.
+
+The frame does not say which covariates are informative or known in the
+future; the default mechanism makes all of them known. For roles and the
+ground truth of every copy use :meth:`~synforecast.GroupPrior.sample_onto`,
+which this strategy runs.
+
+Missing target values stay missing. Series without two different values
+before the horizon, which leave nothing to size an effect on, are skipped
+with a logged warning.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`mechanism` | <code>[RegressionSpec](#synforecast.groups.RegressionSpec)</code> | Covariates and their effects; its ``target_pool`` is unused (default: ``RegressionSpec`` with every covariate known in the future). | *required*
+`n_augment` | <code>[int](#int)</code> | Copies per series (default: 1). | *required*
+`horizon` | <code>[int](#int) \| None</code> | Forecast horizon at the end of every series: covariates that are issued forecasts have errors that grow from there on (default: None). | *required*
+`burn_in` | <code>[int](#int)</code> | Observed values at the start of a series, after any constant start, that set the effect's size (default: 128). | *required*
+`n_jobs` | <code>[int](#int)</code> | Native worker threads; -1 uses all cores. Results do not depend on it (default: 1). | *required*
+`seed` | <code>[int](#int) \| None</code> | Default random seed for ``apply``. | *required*
+
+<details class="example" open markdown="1">
+<summary>Example</summary>
+
+>>> from synforecast import CovariateEffects, generate_series
+>>> df = generate_series(n_series=2, freq="D")
+>>> out = CovariateEffects(seed=0).apply(df)
+>>> "exog_0" in out.columns
+True
+
+</details>
+
+#### `CovariateEffects.apply`
+
+```python
+apply(df, *, seed=None, include_original=True, id_col='unique_id', time_col='ds', target_col='y', engine=None, source_col=None)
+```
+
+Augment ``df`` with synthetic series.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`df` | <code>[IntoFrameT](#narwhals.stable.v2.typing.IntoFrameT)</code> | Input frame containing the ID, time and target columns. | *required*
+`seed` | <code>[int](#int) \| None</code> | Seed for this call; None uses the spec's ``seed``. | <code>None</code>
+`include_original` | <code>[bool](#bool)</code> | Include unchanged original rows (default: True). | <code>True</code>
+`id_col` | <code>[str](#str)</code> | Name of the ID column (default: 'unique_id'). | <code>'unique_id'</code>
+`time_col` | <code>[str](#str)</code> | Name of the timestamp column (default: 'ds'). | <code>'ds'</code>
+`target_col` | <code>[str](#str)</code> | Name of the value column (default: 'y'). | <code>'y'</code>
+`engine` | <code>[str](#str) \| None</code> | Output dataframe library (e.g. 'pandas', 'polars'). None (default) matches the input DataFrame's library. | <code>None</code>
+`source_col` | <code>[str](#str) \| None</code> | Name of an added column holding, for every row, the input id of the series it derives from; the column has the same dtype as the output id column. Original rows name themselves; FitAndSimulate and MovingBlockBootstrap copies name their single source. Mixup names the anchor (the first chosen series, whose timestamps and extra columns are used) and DBA the reference series; other blended series also contribute values, so grouping CV folds by ``source_col`` does not prevent leakage for those two strategies. None (default) adds no column. | <code>None</code>
+
+**Returns:**
+
+Type | Description
+---- | -----------
+<code>[IntoFrameT](#narwhals.stable.v2.typing.IntoFrameT)</code> | Frame containing generated series and, optionally, original rows.
+<code>[IntoFrameT](#narwhals.stable.v2.typing.IntoFrameT)</code> | The id column is categorical (as before); cast it before
+<code>[IntoFrameT](#narwhals.stable.v2.typing.IntoFrameT)</code> | concatenating the output with the input. pandas output has a
+<code>[IntoFrameT](#narwhals.stable.v2.typing.IntoFrameT)</code> | fresh ``RangeIndex``.
+
+**Raises:**
+
+Type | Description
+---- | -----------
+<code>[ValidationError](#ValidationError)</code> | If ``seed`` is not a non-negative integer.
+<code>[ValueError](#ValueError)</code> | If ``df`` is missing required columns, ``source_col`` clashes with an input column, or, for Mixup, MovingBlockBootstrap and DBA, no series is usable. FitAndSimulate returns the original rows alone when ``df`` holds no series.
+<code>[RuntimeError](#RuntimeError)</code> | If a FitAndSimulate generator fails and ``on_error='raise'`` (the default).
+
+
 ### `analyze`
 
 ```python

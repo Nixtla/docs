@@ -116,7 +116,11 @@
               "docs/generators/domain/state_space.html",
               "docs/generators/domain/daily_active_users.html",
               "docs/generators/domain/vital_signs.html",
-              "docs/generators/domain/clickstream.html"
+              "docs/generators/domain/clickstream.html",
+              "docs/generators/domain/event.html",
+              "docs/generators/domain/step.html",
+              "docs/generators/domain/price.html",
+              "docs/generators/domain/schedule.html"
             ]
           },
           {
