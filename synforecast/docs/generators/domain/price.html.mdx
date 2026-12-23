@@ -59,9 +59,10 @@ the target. `retail_regression()` combines prices, promotions, closures
 and counts.
 
 ```python
-from synforecast import GeneratorSpec, GroupPrior, RegressionSpec
+from synforecast import DriverSpec, GeneratorSpec, GroupPrior, RegressionSpec, Support
 
-spec = GeneratorSpec(generator=PriceGenerator, positive=True, scale="relative", sign=-1)
+price = GeneratorSpec(generator=PriceGenerator, support=Support(low=0, step=0.01))
+spec = DriverSpec(series=price, scale="relative", sign=-1)
 prior = GroupPrior(
     mechanism=RegressionSpec(driver_pool=[spec], p_null=0.0, n_covariates=(1, 1)),
     length=(240, 240),

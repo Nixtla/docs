@@ -55,14 +55,16 @@ plt.show()
 
 ## Use as a covariate
 
-Wrap the generator in a `GeneratorSpec`. `scale="unit"` sizes the effect
-per unit of the flag, so an event that is absent from the calibration
-window still has a sensible effect.
+Wrap the generator in a `GeneratorSpec`, and that in a `DriverSpec` that
+says how it acts on the target. `scale="unit"` sizes the effect per unit
+of the flag, so an event that is absent from the calibration window
+still has a sensible effect.
 
 ```python
-from synforecast import GeneratorSpec, GroupPrior, RegressionSpec
+from synforecast import DriverSpec, GeneratorSpec, GroupPrior, RegressionSpec
 
-spec = GeneratorSpec(generator=EventGenerator, positive=True, scale="unit")
+event = GeneratorSpec(generator=EventGenerator, support="binary")
+spec = DriverSpec(series=event, scale="unit")
 prior = GroupPrior(
     mechanism=RegressionSpec(driver_pool=[spec], p_null=0.0, n_covariates=(1, 1)),
     length=(240, 240),

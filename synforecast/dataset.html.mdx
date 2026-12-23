@@ -593,6 +593,7 @@ Name | Type | Description | Default
 `n_augment` | <code>[int](#int)</code> | Copies per series (default: 1). | *required*
 `horizon` | <code>[int](#int) \| None</code> | Forecast horizon at the end of every series: covariates that are issued forecasts have errors that grow from there on (default: None). | *required*
 `burn_in` | <code>[int](#int)</code> | Observed values at the start of a series, after any constant start, that set the effect's size (default: 128). | *required*
+`support` | <code>[Support](#synforecast.support.Support) \| [str](#str) \| None</code> | Values the series can take, such as ``'count'``, which their copies keep; None reads it off each series, as :meth:`~synforecast.GroupPrior.sample_onto` does (default: None). | *required*
 `n_jobs` | <code>[int](#int)</code> | Native worker threads; -1 uses all cores. Results do not depend on it (default: 1). | *required*
 `seed` | <code>[int](#int) \| None</code> | Default random seed for ``apply``. | *required*
 

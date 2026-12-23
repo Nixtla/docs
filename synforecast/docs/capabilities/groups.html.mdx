@@ -74,14 +74,14 @@ df.head()
 {'n_groups': 8, 'n_null': 0, 'n_redrawn': 0, 'n_fallback': 0, 'n_generator_fallback': 0, 'n_controls': 0}
 ```
 
-| group_id | unique_id | ds                  | y         | role   |
-|----------|-----------|---------------------|-----------|--------|
-| i64      | str       | datetime\[μs\]      | f64       | str    |
-| 0        | "0_0"     | 2000-01-01 00:00:00 | -0.917146 | "past" |
-| 0        | "0_0"     | 2000-01-02 00:00:00 | 1.754346  | "past" |
-| 0        | "0_0"     | 2000-01-03 00:00:00 | -0.480414 | "past" |
-| 0        | "0_0"     | 2000-01-04 00:00:00 | 0.551301  | "past" |
-| 0        | "0_0"     | 2000-01-05 00:00:00 | 0.427706  | "past" |
+| group_id | unique_id | ds                  | y         | role     |
+|----------|-----------|---------------------|-----------|----------|
+| i64      | str       | datetime\[μs\]      | f64       | str      |
+| 0        | "0_0"     | 2000-01-01 00:00:00 | -1.933749 | "target" |
+| 0        | "0_0"     | 2000-01-02 00:00:00 | 6.51828   | "target" |
+| 0        | "0_0"     | 2000-01-03 00:00:00 | 6.746441  | "target" |
+| 0        | "0_0"     | 2000-01-04 00:00:00 | 1.573818  | "target" |
+| 0        | "0_0"     | 2000-01-05 00:00:00 | 12.196216 | "target" |
 
 ## Inspect the ground truth
 
@@ -101,37 +101,37 @@ group.recipe["terms"], group.recipe["composition"], round(group.recipe["realized
 ```
 
 ```shell
-5 past informative SARIMAGenerator
-0 past informative SARIMAGenerator
-6 past distractor SARIMAGenerator
-2 past distractor OrnsteinUhlenbeckGenerator
-3 past distractor PoissonProcessGenerator
-1 future distractor TSIGenerator
+6 future informative SARIMAGenerator
+4 past informative PoissonProcessGenerator
+1 future distractor EnergyLoadGenerator
+5 future distractor TSIGenerator
+3 past distractor IntermittentDemandGenerator
+2 future distractor RegimeSwitchingGenerator
 ```
 
 ```shell
-([{'kind': 'hinge',
+([{'kind': 'quadratic',
    'driver': 1,
+   'partner': None,
+   'lag': 61,
+   'partner_lag': 0,
+   'coef': -0.7079432586927136,
+   'param': None,
+   'adstock': None,
+   'driver_channel': 6,
+   'partner_channel': None},
+  {'kind': 'abs_sqrt',
+   'driver': 2,
    'partner': None,
    'lag': 0,
    'partner_lag': 0,
-   'coef': 0.8353122073468151,
-   'param': -0.1546255576046831,
-   'adstock': None,
-   'driver_channel': 5,
-   'partner_channel': None},
-  {'kind': 'signed_sqrt',
-   'driver': 2,
-   'partner': None,
-   'lag': 6,
-   'partner_lag': 0,
-   'coef': 0.9986049678946055,
+   'coef': -0.863436630314242,
    'param': None,
-   'adstock': None,
-   'driver_channel': 0,
+   'adstock': 0.3914195365003459,
+   'driver_channel': 4,
    'partner_channel': None}],
  'additive',
- 0.013)
+ 0.689)
 ```
 
 ```python
@@ -152,33 +152,54 @@ plt.show()
 
 ## Richer covariate relations
 
-`RegressionSpec` has options for relations beyond lagged regression, all
-off by default. They cover effects that anticipate or outlast their
-cause (`p_lead`, `p_rebound`, `p_oscillation`, `p_modulation`), rules on
-the target (`p_closure`, `p_capacity`), covariates that are forecasts
-rather than realized values (`p_issued`, `p_target_forecast`) and count
-targets (`p_count`). `horizon` draws a forecast origin per group; errors
-of issued forecasts grow after it.
+A pool can hold a `DriverSpec` per covariate: its series, how the target
+responds to it, and how it is observed. The response is a `Response`,
+whose effects can also anticipate or outlast their cause (`p_lead`,
+`p_rebound`, `p_oscillation`, `p_modulation`), a `Closure` that shuts
+the target down, or a `Capacity` that caps it. A `ForecastSpec` makes
+covariates forecasts rather than realized values. What is set on the
+`RegressionSpec` holds for the drivers without their own setting, such
+as the bare `GeneratorSpec` entries of the default pool. `horizon` draws
+a forecast origin per group; errors of forecasts grow after it.
 
 `event_driver_pool()` holds covariates that people set or schedule:
 [events](../generators/domain/event.html),
 [steps](../generators/domain/step.html),
 [prices](../generators/domain/price.html) and
 [schedules](../generators/domain/schedule.html).
+`constraint_driver_pool()` holds a closure and a capacity.
 
 ```python
-from synforecast import default_driver_pool, event_driver_pool, retail_regression
+from synforecast import (
+    DriverSpec,
+    ForecastSpec,
+    Response,
+    constraint_driver_pool,
+    default_driver_pool,
+    event_driver_pool,
+    retail_regression,
+)
+from synforecast.generators import OrnsteinUhlenbeckGenerator
+
+temperature = DriverSpec(
+    series=GeneratorSpec(generator=OrnsteinUhlenbeckGenerator),
+    response=Response(edge_kinds=["vshape"], max_lag=3),
+    p_known_future=1.0,
+    forecast=ForecastSpec(error=(0.05, 0.3)),
+    weight=2.0,
+)
 
 rich = GroupPrior(
     mechanism=RegressionSpec(
-        driver_pool=[*default_driver_pool(), *event_driver_pool(period=24)],
-        p_lead=0.2,
-        max_lead=12,
-        p_rebound=0.2,
-        p_closure=0.1,
-        p_capacity=0.1,
-        p_issued=0.3,
-        p_target_forecast=0.1,
+        driver_pool=[
+            temperature,
+            *default_driver_pool(),
+            *event_driver_pool(period=24),
+            *constraint_driver_pool(),
+        ],
+        response=Response(p_lead=0.2, max_lead=12, p_rebound=0.2),
+        forecast=ForecastSpec(p=0.3),
+        target_forecast=ForecastSpec(p=0.1),
     ),
     length=(256, 512),
     horizon=(24, 48),
@@ -189,21 +210,22 @@ kinds = [term["kind"] for g in rich_batch for term in g.recipe["terms"]]
 ```
 
 ```shell
-{'abs_sqrt': 26,
- 'capacity': 9,
- 'gate': 7,
- 'hinge': 34,
- 'linear': 146,
- 'product': 7,
- 'quadratic': 37,
- 'saturating': 47,
+{'abs_sqrt': 22,
+ 'capacity': 4,
+ 'gate': 15,
+ 'hinge': 27,
+ 'linear': 101,
+ 'product': 13,
+ 'quadratic': 30,
+ 'saturating': 100,
  'signed_sqrt': 23,
- 'switch': 18,
- 'threshold': 26}
+ 'switch': 4,
+ 'threshold': 28,
+ 'vshape': 27}
 ```
 
-`retail_regression()` combines these options for sales: prices with a
-negative elasticity, promotions, closures and counts.
+`retail_regression()` is such a prior for sales: prices with a negative
+elasticity, promotions, closures and counts.
 
 ```python
 retail = GroupPrior(mechanism=retail_regression(), length=(180, 180), freq="D", horizon=(28, 28))
@@ -272,7 +294,7 @@ np.allclose(group.components["base"], observed[0]), group.roles
 ```
 
 ```shell
-(True, ('past', 'past', 'past', 'past', 'future', 'past', 'target'))
+(True, ('target', 'future', 'future', 'past', 'past', 'future', 'future'))
 ```
 
 ## Coupled channels

@@ -55,7 +55,7 @@ A schedule makes a natural known-future covariate.
 ```python
 from synforecast import GeneratorSpec, GroupPrior, RegressionSpec
 
-spec = GeneratorSpec(generator=ScheduleGenerator, positive=True, params={"peak": (4, 12)})
+spec = GeneratorSpec(generator=ScheduleGenerator, support="count", params={"peak": (4, 12)})
 prior = GroupPrior(
     mechanism=RegressionSpec(driver_pool=[spec], p_null=0.0, n_covariates=(1, 1)),
     length=(240, 240),

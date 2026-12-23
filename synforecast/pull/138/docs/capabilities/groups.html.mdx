@@ -23,8 +23,9 @@ back as a recipe.
 >     multivariatizer).
 > -   **`VARXSpec`**: a linear VAR panel of targets driven by
 >     regressors, with an oracle forecast.
-> -   **`EnergySpec`**: load, solar, wind power or price driven by the
->     latent weather of one site.
+> -   **`SimulationSpec`**: a target and covariates read off one
+>     simulated system, which a simulator such as `EnergySimulator`
+>     supplies.
 
 Everything is causal: a discarded burn-in window absorbs lags and
 filters and fixes all scaling, so no future value shapes the past,
@@ -63,7 +64,7 @@ prior = GroupPrior(
     length=(256, 256),
     freq="D",
 )
-batch = prior.sample(n_groups=8, seed=0)
+batch = prior.sample(n_groups=8, seed=56)
 print(batch.diagnostics)
 df = batch.to_long(engine="polars")
 df.head()
@@ -71,17 +72,17 @@ df.head()
 ```
 
 ```shell
-{'n_groups': 8, 'n_null': 0, 'n_redrawn': 0, 'n_fallback': 0, 'n_generator_fallback': 0, 'n_controls': 0}
+{'n_groups': 8, 'n_null': 1, 'n_redrawn': 0, 'n_fallback': 0, 'n_generator_fallback': 0, 'n_controls': 0}
 ```
 
-| group_id | unique_id | ds                  | y         | role   |
-|----------|-----------|---------------------|-----------|--------|
-| i64      | str       | datetime\[μs\]      | f64       | str    |
-| 0        | "0_0"     | 2000-01-01 00:00:00 | -0.917146 | "past" |
-| 0        | "0_0"     | 2000-01-02 00:00:00 | 1.754346  | "past" |
-| 0        | "0_0"     | 2000-01-03 00:00:00 | -0.480414 | "past" |
-| 0        | "0_0"     | 2000-01-04 00:00:00 | 0.551301  | "past" |
-| 0        | "0_0"     | 2000-01-05 00:00:00 | 0.427706  | "past" |
+| group_id | unique_id | ds                  | y         | role     |
+|----------|-----------|---------------------|-----------|----------|
+| i64      | str       | datetime\[μs\]      | f64       | str      |
+| 0        | "0_0"     | 2000-01-01 00:00:00 | -0.549112 | "future" |
+| 0        | "0_0"     | 2000-01-02 00:00:00 | -0.624254 | "future" |
+| 0        | "0_0"     | 2000-01-03 00:00:00 | -0.698267 | "future" |
+| 0        | "0_0"     | 2000-01-04 00:00:00 | -0.774243 | "future" |
+| 0        | "0_0"     | 2000-01-05 00:00:00 | -0.848264 | "future" |
 
 ## Inspect the ground truth
 
@@ -101,37 +102,36 @@ group.recipe["terms"], group.recipe["composition"], round(group.recipe["realized
 ```
 
 ```shell
-5 past informative SARIMAGenerator
-0 past informative SARIMAGenerator
-6 past distractor SARIMAGenerator
-2 past distractor OrnsteinUhlenbeckGenerator
-3 past distractor PoissonProcessGenerator
-1 future distractor TSIGenerator
+1 past informative SARIMAGenerator
+2 future informative EnergyLoadGenerator
+3 past distractor RegimeSwitchingGenerator
+0 future distractor GaussianProcessGenerator
+5 past distractor SeasonalGenerator
 ```
 
 ```shell
-([{'kind': 'hinge',
+([{'kind': 'quadratic',
    'driver': 1,
    'partner': None,
    'lag': 0,
    'partner_lag': 0,
-   'coef': 0.8353122073468151,
-   'param': -0.1546255576046831,
-   'adstock': None,
-   'driver_channel': 5,
+   'coef': 0.5877038270226913,
+   'param': None,
+   'adstock': 0.7863323017336975,
+   'driver_channel': 1,
    'partner_channel': None},
-  {'kind': 'signed_sqrt',
+  {'kind': 'saturating',
    'driver': 2,
    'partner': None,
-   'lag': 6,
+   'lag': 5,
    'partner_lag': 0,
-   'coef': 0.9986049678946055,
-   'param': None,
+   'coef': -0.5129976526957445,
+   'param': 1.4665085898991004,
    'adstock': None,
-   'driver_channel': 0,
+   'driver_channel': 2,
    'partner_channel': None}],
  'additive',
- 0.013)
+ 0.676)
 ```
 
 ```python
@@ -152,33 +152,58 @@ plt.show()
 
 ## Richer covariate relations
 
-`RegressionSpec` has options for relations beyond lagged regression, all
-off by default. They cover effects that anticipate or outlast their
-cause (`p_lead`, `p_rebound`, `p_oscillation`, `p_modulation`), rules on
-the target (`p_closure`, `p_capacity`), covariates that are forecasts
-rather than realized values (`p_issued`, `p_target_forecast`) and count
-targets (`p_count`). `horizon` draws a forecast origin per group; errors
-of issued forecasts grow after it.
+A pool can hold a `DriverSpec` per covariate: its series, how the target
+responds to it, and how it is observed. The response is a `Response`,
+whose effects can also anticipate or outlast their cause (`p_lead`,
+`p_rebound`, `p_oscillation`, `p_modulation`) or differ from event to
+event (`event_effect_std`), a `Closure` that shuts the target down, or a
+`Capacity` that caps it, with demand above it lost or waiting
+(`p_backlog`). A `ForecastSpec` makes measured covariates forecasts
+rather than realized values; events, prices, steps and schedules are set
+in advance and stay as they are, unless their own `DriverSpec` has a
+`forecast`. What is set on the `RegressionSpec` holds for the drivers
+without their own setting, such as the bare `GeneratorSpec` entries of
+the default pool. `horizon` draws a forecast origin per group; errors of
+forecasts grow after it.
 
 `event_driver_pool()` holds covariates that people set or schedule:
 [events](../generators/domain/event.html),
 [steps](../generators/domain/step.html),
 [prices](../generators/domain/price.html) and
 [schedules](../generators/domain/schedule.html).
+`constraint_driver_pool()` holds a closure and a capacity.
 
 ```python
-from synforecast import default_driver_pool, event_driver_pool, retail_regression
+from synforecast import (
+    DriverSpec,
+    ForecastSpec,
+    Response,
+    constraint_driver_pool,
+    default_driver_pool,
+    event_driver_pool,
+    retail_prior,
+)
+from synforecast.generators import OrnsteinUhlenbeckGenerator
+
+temperature = DriverSpec(
+    series=GeneratorSpec(generator=OrnsteinUhlenbeckGenerator),
+    response=Response(edge_kinds=["vshape"], max_lag=3),
+    p_known_future=1.0,
+    forecast=ForecastSpec(error=(0.05, 0.3)),
+    weight=2.0,
+)
 
 rich = GroupPrior(
     mechanism=RegressionSpec(
-        driver_pool=[*default_driver_pool(), *event_driver_pool(period=24)],
-        p_lead=0.2,
-        max_lead=12,
-        p_rebound=0.2,
-        p_closure=0.1,
-        p_capacity=0.1,
-        p_issued=0.3,
-        p_target_forecast=0.1,
+        driver_pool=[
+            temperature,
+            *default_driver_pool(),
+            *event_driver_pool(period=24),
+            *constraint_driver_pool(),
+        ],
+        response=Response(p_lead=0.2, max_lead=12, p_rebound=0.2),
+        forecast=ForecastSpec(p=0.3),
+        target_forecast=ForecastSpec(p=0.1),
     ),
     length=(256, 512),
     horizon=(24, 48),
@@ -189,29 +214,36 @@ kinds = [term["kind"] for g in rich_batch for term in g.recipe["terms"]]
 ```
 
 ```shell
-{'abs_sqrt': 26,
- 'capacity': 9,
- 'gate': 7,
+{'abs_sqrt': 24,
+ 'capacity': 5,
+ 'gate': 8,
  'hinge': 34,
- 'linear': 146,
- 'product': 7,
- 'quadratic': 37,
- 'saturating': 47,
- 'signed_sqrt': 23,
- 'switch': 18,
- 'threshold': 26}
+ 'linear': 68,
+ 'product': 9,
+ 'quadratic': 21,
+ 'saturating': 83,
+ 'signed_sqrt': 22,
+ 'switch': 3,
+ 'threshold': 21,
+ 'vshape': 30}
 ```
 
-`retail_regression()` combines these options for sales: prices with a
-negative elasticity, promotions, closures and counts.
+A domain is a choice of mechanism, pools and settings, so it is a preset
+that returns a complete `GroupPrior`. `retail_prior()` is the one for
+sales: prices with a negative elasticity, promotions, closures and
+counts. Its price and promotion flags are linked, as the next section
+explains. Below, the price drops in most of the promotions that the red
+flag shows. The grey flag marks most of the same promotions but has no
+effect of its own.
 
 ```python
-retail = GroupPrior(mechanism=retail_regression(), length=(180, 180), freq="D", horizon=(28, 28))
+retail = retail_prior(length=(180, 180), horizon=(28, 28))
 group = next(
-    g for g in retail.sample(n_groups=200, seed=3)
+    g for g in retail.sample(n_groups=200, seed=5)
     if len(g.roles) == 4
-    and any("Price" in c["spec"]["generator"] and c["informative"] for c in g.recipe["channels"][1:])
-    and sum(c["informative"] for c in g.recipe["channels"][1:]) == 2
+    and len({c["link"]["causes"][0]["hidden"] for c in g.recipe["channels"][1:3] if "link" in c}) == 1
+    and any("Price" in c["spec"]["generator"] for c in g.recipe["channels"][1:3])
+    and [c["informative"] for c in g.recipe["channels"][1:]] == [True, True, False]
     and np.ptp(g.values[g.covariate_indices], axis=1).min() > 0
 )
 fig, axes = plt.subplots(len(group.roles), 1, figsize=(11, 1.6 * len(group.roles)), sharex=True)
@@ -228,23 +260,101 @@ plt.show()
 
 ![](./groups_files/figure-markdown_strict/cell-7-output-1.png)
 
-## Weather-driven energy
+## Covariates that move together
 
-`EnergySpec` draws the cloud cover, temperature and wind of one site and
-lets load, solar power, wind power or the price respond to them.
-Known-future covariates are weather forecasts, past-only ones are
+Entries of a pool are drawn independently, but real covariates rarely
+are. A `LinkedDrivers` entry holds covariates that have a hidden cause
+in common, its `source`:
+
+-   A `Link` says how a covariate follows its cause: the `share` of it
+    that comes from the cause, with a shape, lag and direction. Events
+    and prices take part in a share of the events of the cause; other
+    covariates get a share of their variance from it.
+-   With `p_chain`, a covariate can follow another covariate instead of
+    the source, and with `n_causes` it can have several causes.
+-   With `p_proxy`, the target can respond to a hidden series instead of
+    to the covariates. These are then noisy views of the real cause:
+    they help to predict the target without an effect of their own.
+-   With `p_confounded`, the target responds to a hidden series as well
+    as to the covariates. A holiday raises demand, and also brings a
+    discount that raises it further.
+-   With `n_hidden`, some of the drivers stay hidden: a covariate
+    follows them, and nothing shows what they pass on.
+-   With `p_consequence`, a covariate without an effect follows the
+    target, as returns follow sales. It moves with the target, but
+    changing it would not change the target. It is only known up to the
+    forecast origin, unless it has a `p_known_future` of its own.
+
+The recipe labels what each covariate is to the target. An informative
+covariate has an effect of its own, and is `confounded` if a hidden
+cause also reaches the target past it. Any covariate that causes another
+series the target responds to is `indirect`. Of those without any
+effect, a `proxy` shares a hidden cause with the target, and a
+`consequence` is caused by it.
+
+A model has to learn how to divide an effect between covariates that
+move together. `linked_driver_pool()` holds ready-made entries to add to
+another pool.
+
+Below, warm weather moves humidity, visits and a campaign flag, and
+energy use responds to the weather only. The recipe has the `link` of
+every covariate and the hidden series, and `draw_covariates()` draws
+them all again.
+
+```python
+from synforecast import FollowerSpec, Link, LinkedDrivers
+from synforecast.generators import EventGenerator, PoissonProcessGenerator, SARIMAGenerator
+
+weather = LinkedDrivers(
+    source=GeneratorSpec(generator=OrnsteinUhlenbeckGenerator, params={"theta": 0.05}),
+    drivers=[
+        FollowerSpec(series=GeneratorSpec(generator=SARIMAGenerator), link=Link(share=(0.7, 0.9), sign=-1)),
+        GeneratorSpec(generator=PoissonProcessGenerator, support="count"),
+        GeneratorSpec(generator=EventGenerator, support="binary"),
+    ],
+    link=Link(share=(0.7, 0.9), edge_kinds=["linear"], sign=1),
+    p_proxy=1.0,
+)
+linked = GroupPrior(
+    mechanism=RegressionSpec(
+        driver_pool=[weather],
+        response=Response(edge_kinds=["linear"], max_lag=0),
+        n_covariates=(3, 3),
+        p_null=0.0,
+        effect_share=(0.7, 0.8),
+    ),
+    length=(300, 300),
+)
+group = linked.sample(n_groups=1, seed=1)[0]
+names = {"SARIMA": "humidity", "PoissonProcess": "visits", "Event": "campaign"}
+fig, axes = plt.subplots(4, 1, figsize=(11, 6.4), sharex=True)
+for ax, entry in zip(axes, group.recipe["channels"], strict=True):
+    generator = entry["spec"]["generator"].rsplit(".", 1)[-1].removesuffix("Generator")
+    label = "energy use" if entry["kind"] == "target" else names[generator]
+    ax.plot(group.timestamps, group.values[entry["channel"]], linewidth=0.9,
+            color="black" if entry["kind"] == "target" else "steelblue")
+    ax.set_ylabel(label, fontsize=8)
+axes[0].set_title("A target (black) and three proxies (blue) of the weather that drives it")
+plt.tight_layout()
+plt.show()
+```
+
+![](./groups_files/figure-markdown_strict/cell-8-output-1.png)
+
+## Energy driven by the weather
+
+`energy_prior()` is the preset for load, solar power, wind power and
+electricity prices. Its mechanism is a `SimulationSpec`: an
+`EnergySimulator` simulates the cloud cover, temperature and wind of one
+site, and the target follows from them. Known-future covariates are
+weather forecasts that agree with each other, past-only ones are
 measurements.
 
 ```python
-from synforecast import EnergySpec
+from synforecast import energy_prior
 
-energy = GroupPrior(
-    mechanism=EnergySpec(targets=("solar",), n_covariates=(2, 2), n_distractors=(0, 0)),
-    length=(24 * 10, 24 * 10),
-    freq="h",
-    horizon=(48, 48),
-)
-group = energy.sample(n_groups=1, seed=0)[0]
+energy = energy_prior(targets=["solar"], length=(24 * 10, 24 * 10), horizon=(48, 48))
+group = next(g for g in energy.sample(n_groups=50, seed=0) if len(g.roles) == 3)
 fig, axes = plt.subplots(3, 1, figsize=(11, 5), sharex=True)
 for ax, entry in zip(axes, group.recipe["channels"], strict=True):
     ax.plot(group.timestamps, group.values[entry["channel"]], linewidth=0.9, color="black" if entry["role"] == "target" else "crimson")
@@ -254,7 +364,7 @@ plt.tight_layout()
 plt.show()
 ```
 
-![](./groups_files/figure-markdown_strict/cell-8-output-1.png)
+![](./groups_files/figure-markdown_strict/cell-9-output-1.png)
 
 ## Known effects on real series
 
@@ -272,7 +382,7 @@ np.allclose(group.components["base"], observed[0]), group.roles
 ```
 
 ```shell
-(True, ('past', 'past', 'past', 'past', 'future', 'past', 'target'))
+(True, ('future', 'past', 'target', 'future', 'future', 'past'))
 ```
 
 ## Coupled channels
@@ -293,7 +403,7 @@ panel.recipe["coupling"]["leadlag"]
 ```
 
 ```shell
-[{'src': 0, 'dst': 1, 'lag': 17, 'sign': 1.0, 'noise': 0.10400978067086616}]
+[{'src': 0, 'dst': 3, 'lag': 16, 'sign': -1.0, 'noise': 0.10080830297075682}]
 ```
 
 ```python
@@ -307,13 +417,13 @@ np.corrcoef(panel.values).round(2)
 
 ```
 
-![](./groups_files/figure-markdown_strict/cell-11-output-1.png)
+![](./groups_files/figure-markdown_strict/cell-12-output-1.png)
 
 ```shell
-array([[ 1.  ,  0.21, -0.11, -0.08],
-       [ 0.21,  1.  ,  0.03, -0.13],
-       [-0.11,  0.03,  1.  ,  0.2 ],
-       [-0.08, -0.13,  0.2 ,  1.  ]])
+array([[ 1.  ,  0.14,  0.24, -0.23],
+       [ 0.14,  1.  , -0.14, -0.45],
+       [ 0.24, -0.14,  1.  ,  0.09],
+       [-0.23, -0.45,  0.09,  1.  ]])
 ```
 
 ## A VARX panel with an oracle
@@ -347,7 +457,7 @@ plt.show()
 
 ```
 
-![](./groups_files/figure-markdown_strict/cell-12-output-1.png)
+![](./groups_files/figure-markdown_strict/cell-13-output-1.png)
 
 ## Covariate-extraction probes
 
@@ -381,10 +491,10 @@ probe[0].values.shape, control[0].recipe["covariates_from"]
 an observation mask, and target and known-future channel masks. Sampling
 is batched: groups are planned in Python, then every channel of every
 group is drawn in one parallel native call and every regression target
-is composed in another. `n_jobs` defaults to 1, as data-loader worker
-processes need; pass `n_jobs=-1` to use every core in a single process.
-Pass `recipes=False` when only replayable provenance is needed; results
-never depend on either.
+is composed in another, with linked covariates in between. `n_jobs`
+defaults to 1, as data-loader worker processes need; pass `n_jobs=-1` to
+use every core in a single process. Pass `recipes=False` when only
+replayable provenance is needed; results never depend on either.
 
 ```python
 import time
@@ -401,7 +511,7 @@ print(f"{1000 / (time.perf_counter() - start):.0f} groups/s")
 
 ```shell
 {'values': (8, 7, 256), 'observed': (8, 7, 256), 'target_mask': (8, 7), 'known_future_mask': (8, 7), 'channel_mask': (8, 7), 'lengths': (8,)}
-3249 groups/s
+3025 groups/s
 ```
 
 ## Related
