@@ -69,7 +69,7 @@ prior = GroupPrior(
     mechanism=RegressionSpec(driver_pool=[spec], p_null=0.0, n_covariates=(1, 1)),
     length=(240, 240),
 )
-group = prior.sample(n_groups=1, seed=4)[0]
+group = prior.sample(n_groups=1, seed=51)[0]
 fig, axes = plt.subplots(2, 1, figsize=(12, 4), sharex=True)
 axes[0].plot(group.timestamps, group.values[group.target_index], color="black", linewidth=1)
 axes[0].set_ylabel("target")

@@ -55,8 +55,8 @@ plt.show()
 `scale="relative"` measures the price relative to its mean, so the size
 of the effect does not depend on the currency or on how often the price
 moved in the calibration window. `sign=-1` makes a higher price lower
-the target. `retail_regression()` combines prices, promotions, closures
-and counts.
+the target. `retail_prior()` combines prices, promotions, closures and
+counts.
 
 ```python
 from synforecast import DriverSpec, GeneratorSpec, GroupPrior, RegressionSpec, Support
@@ -67,7 +67,7 @@ prior = GroupPrior(
     mechanism=RegressionSpec(driver_pool=[spec], p_null=0.0, n_covariates=(1, 1)),
     length=(240, 240),
 )
-group = prior.sample(n_groups=1, seed=4)[0]
+group = prior.sample(n_groups=1, seed=110)[0]
 fig, axes = plt.subplots(2, 1, figsize=(12, 4), sharex=True)
 axes[0].plot(group.timestamps, group.values[group.target_index], color="black", linewidth=1)
 axes[0].set_ylabel("target")

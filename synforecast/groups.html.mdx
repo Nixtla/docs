@@ -1,11 +1,11 @@
 ---
 title: Covariate Groups
-description: Grouped targets and covariates with known structure: regression priors, coupled channels, VARX panels, energy and covariate-extraction probes
+description: Grouped targets and covariates with known structure: regression priors, coupled channels, VARX panels, domain priors and covariate-extraction probes
 ---
 
 ### `GroupPrior`
 
-Bases: <code>[_Spec](#synforecast.groups._Spec)</code>
+Bases: <code>[_Spec](#synforecast.groups.base._Spec)</code>
 
 Sample groups of aligned target and covariate channels.
 
@@ -14,9 +14,15 @@ Every group is generated over ``burn_in + length`` steps. The first
 lags and AR filters read it, the standardization of drivers and the
 strength of the effect are fixed on it, and it is then discarded. No
 statistic of the emitted window feeds back into the composition, so the
-covariate effect at time ``t`` uses no later value, except for terms with
-a ``lead``, which read their covariate that many steps ahead. Latent
-series come from the wrapped generators as whole paths.
+covariate effect at time ``t`` uses no later value of the covariate, except
+for terms with a ``lead``, which read it that many steps ahead.
+
+That holds for the effect of a covariate, not for how the series themselves
+are made. The wrapped generators draw whole latent paths, and some scale a
+path on all of it. A series that follows another (:class:`Link`) is scaled
+on the steps before the forecast origin; without a ``horizon`` there is no
+origin, and it is scaled on all steps. Set a ``horizon`` if nothing before
+the origin may depend on a link's later steps.
 
 Effect strength (``RegressionSpec``): under additive composition the
 centered effect is scaled so that its variance on the calibration window
@@ -48,7 +54,10 @@ Recipes share one layout: a header (``version``, ``prior`` fingerprint,
 ``generator_fallbacks``) and ``channels``, one entry per latent channel
 with its emitted ``channel`` index and ``role`` (regression targets come
 first). Regression ``terms`` reference drivers by their index in
-``channels`` and by emitted channel (``driver_channel``). Sampling with
+``channels`` and by emitted channel (``driver_channel``). Covariates of
+:class:`LinkedDrivers` have a ``link``: what they follow and how. Series
+that they follow without a channel are in ``hidden``, and a term that reads
+one names it in its ``source`` and has no driver. Sampling with
 ``recipes=False`` keeps only the header fields :meth:`replay` needs.
 
 Sizes (lengths, burn-in, channel counts, VAR orders) are not capped; a
@@ -63,14 +72,13 @@ replayed individually with :meth:`replay`.
 
 Name | Type | Description | Default
 ---- | ---- | ----------- | -------
-`mechanism` | <code>[RegressionSpec](#synforecast.groups.RegressionSpec) \| [FixedRegressionSpec](#synforecast.groups.FixedRegressionSpec) \| [CoupledSpec](#synforecast.groups.CoupledSpec) \| [VARXSpec](#synforecast.groups.VARXSpec) \| [EnergySpec](#synforecast.groups.EnergySpec)</code> | How the channels are generated and related (default: ``RegressionSpec()``). | *required*
 `length` | <code>[tuple](#tuple)[[int](#int), [int](#int)]</code> | Inclusive range of emitted lengths (default: (256, 1024)). | *required*
 `freq` | <code>[str](#str) \| [int](#int)</code> | Pandas offset alias or positive integer time step (default: 'h'). | *required*
 `start_datetime` | <code>[str](#str)</code> | First timestamp (default: '2000-01-01'). | *required*
 `burn_in` | <code>[int](#int)</code> | Calibration and warm-up steps; must exceed the mechanism's largest lag and be at least 16 (default: 128). | *required*
 `max_redraws` | <code>[int](#int)</code> | Redraws allowed per group (default: 5). | *required*
 `on_generator_fallback` | <code>[str](#str)</code> | 'record' or 'redraw' groups whose generator returned its noise fallback (default: 'record'). | *required*
-`overlays` | <code>[GroupOverlaySpec](#synforecast.groups.GroupOverlaySpec) \| None</code> | Shared events and local overlays on the channels (default: None, which draws exactly as a prior without the field: same values, recipes and fingerprint). | *required*
+`overlays` | <code>[GroupOverlaySpec](#synforecast.groups.overlays.GroupOverlaySpec) \| None</code> | Shared events and local overlays on the channels (default: None, which draws exactly as a prior without the field: same values, recipes and fingerprint). | *required*
 `horizon` | <code>[tuple](#tuple)[[int](#int), [int](#int)] \| None</code> | Inclusive range of forecast horizons. Every group then has an ``origin``, ``horizon`` steps before its end, that issued forecasts and future cuts refer to (default: None, no origin). | *required*
 
 <details class="example" open markdown="1">
@@ -101,7 +109,7 @@ Name | Type | Description | Default
 `start_group` | <code>[int](#int)</code> | First group ID (default: 0). | <code>0</code>
 `n_jobs` | <code>[int](#int)</code> | Native worker threads; 1 is single-threaded, as data-loader and distributed workers need, and -1 uses all cores. Results do not depend on it (default: 1). | <code>1</code>
 `recipes` | <code>[bool](#bool)</code> | Build full recipes. With False, recipes hold only what :meth:`replay` needs, which is faster (default: True). | <code>True</code>
-`components` | <code>[bool](#bool)</code> | Attach the target's base and applied effect to regression groups. The target is their additive or multiplicative composition, before any rule or count, brought to its support (default: False). | <code>False</code>
+`components` | <code>[bool](#bool)</code> | Attach the target's base and applied effect to regression groups. The target is their additive or multiplicative composition, before any rule or count, brought to its support. They leave out a late start: the target is empty before its opening and grows to this level over the ramp (default: False). | <code>False</code>
 
 #### `GroupPrior.sample_onto`
 
@@ -130,6 +138,10 @@ count noise, which would change the series' own dynamics. Missing
 values are interpolated for the composition and are missing in the
 target.
 
+With ``late_start``, some targets lose the history of their series: they
+are empty before the opening, also where the series has gaps, and those
+that are not negative grow to its level over the ramp.
+
 Timestamps are the prior's, not those of the series. The recipes
 record ``base = 'given'``, and :meth:`replay` rejects them because
 they do not hold the series.
@@ -154,7 +166,29 @@ Draw one latent series exactly as sampling does.
 
 Recipes record every channel's spec and seed; with ``length`` equal to
 the recipe's ``burn_in + length`` this reproduces the channel's latent
-path, burn-in included.
+path, burn-in included. For a covariate of :class:`LinkedDrivers` that
+is the path before it follows its causes; :meth:`draw_covariates` has
+the final one.
+
+#### `GroupPrior.draw_covariates`
+
+```python
+draw_covariates(recipe)
+```
+
+Draw the covariates of a :class:`RegressionSpec` group again from its
+recipe, burn-in included, before forecast errors and overlays on the
+emitted channels.
+
+Returns the path of every covariate by its channel, and those of the
+series under ``hidden`` in the recipe: what linked covariates follow
+without a channel of its own.
+
+In a group that starts late, covariates that start with the target hold
+between the burn-in and the opening what the target responds to: zero, or
+their mean on the burn-in (see :class:`LateStart`), where the channel is
+zero or missing. The burn-in is as it was drawn and sets every scale, but
+the target responds as if they held that value there too.
 
 #### `GroupPrior.fingerprint`
 
@@ -162,12 +196,12 @@ path, burn-in included.
 fingerprint: str
 ```
 
-Hash of the configuration and SynForecast version, in every recipe.
+Hash of the configuration and ``RECIPE_VERSION``, in every recipe.
 
 
 ### `RegressionSpec`
 
-Bases: <code>[_Spec](#synforecast.groups._Spec)</code>
+Bases: <code>[ComposedSpec](#synforecast.groups.compose.ComposedSpec)</code>
 
 Random structural regression of one target on sampled covariates.
 
@@ -185,7 +219,18 @@ target's response to it (:class:`Response`, :class:`Closure` or
 :class:`Capacity`), and how it is observed. ``response``,
 ``p_known_future`` and ``forecast`` set here hold for the entries without
 their own. Every covariate draws from its own random stream, so a change
-to the settings of one leaves the others in place.
+to the settings of one leaves the others in place. :class:`LinkedDrivers`
+is an entry of several covariates that have a cause in common or cause each
+other. Drawn from other entries, covariates are independent.
+
+A covariate is informative if the target responds to it. One that is not
+can still help to predict the target through its links. The recipe marks a
+covariate as ``indirect`` if it causes another series that the target
+responds to, as ``proxy`` if it only shares a hidden cause with the target,
+and as ``consequence`` if the target causes it. An informative covariate is
+``confounded`` if a hidden cause of it also reaches the target past it,
+directly or through another covariate; the ``terms`` tell which. A covariate
+that is not informative and has none of these marks is a plain distractor.
 
 A forecast of the target (``target_forecast``) carries information about
 its future on purpose: it teaches a model to use such covariates.
@@ -194,12 +239,12 @@ its future on purpose: it teaches a model to use such covariates.
 
 Name | Type | Description | Default
 ---- | ---- | ----------- | -------
-`target_pool` | <code>[list](#list)[[GeneratorSpec](#synforecast.groups.GeneratorSpec)]</code> | Target base dynamics (default: :func:`default_target_pool`). | *required*
-`driver_pool` | <code>[list](#list)[[DriverSpec](#synforecast.groups.DriverSpec) \| [GeneratorSpec](#synforecast.groups.GeneratorSpec)]</code> | Covariates (default: :func:`default_driver_pool`). | *required*
-`response` | <code>[Response](#synforecast.groups.Response)</code> | Response to the covariates without their own (default: ``Response()``). | *required*
+`target_pool` | <code>[list](#list)[[GeneratorSpec](#synforecast.groups.series.GeneratorSpec)]</code> | Target base dynamics (default: :func:`default_target_pool`). | *required*
+`driver_pool` | <code>[list](#list)[[DriverSpec](#synforecast.groups.drivers.DriverSpec) \| [LinkedDrivers](#synforecast.groups.drivers.LinkedDrivers) \| [GeneratorSpec](#synforecast.groups.series.GeneratorSpec)]</code> | Covariates (default: :func:`default_driver_pool`). | *required*
+`response` | <code>[Response](#synforecast.groups.drivers.Response)</code> | Response to the covariates without their own (default: ``Response()``). | *required*
 `p_known_future` | <code>[float](#float)</code> | Probability that a covariate is known in the future (default: 0.5). | *required*
-`forecast` | <code>[ForecastSpec](#synforecast.groups.ForecastSpec) \| None</code> | Known-future covariates that are forecasts of their driver (default: None). | *required*
-`target_forecast` | <code>[ForecastSpec](#synforecast.groups.ForecastSpec) \| None</code> | A known-future forecast of the target, which takes the place of the last informative covariate with probability ``p`` (default: None). | *required*
+`forecast` | <code>[ForecastSpec](#synforecast.groups.forecasts.ForecastSpec) \| None</code> | Known-future covariates that are forecasts of their driver, if that is measured rather than set in advance (see :class:`ForecastSpec`; default: None). | *required*
+`target_forecast` | <code>[ForecastSpec](#synforecast.groups.forecasts.ForecastSpec) \| None</code> | A known-future forecast of the target, which takes the place of the last informative covariate with probability ``p`` (default: None). | *required*
 `n_covariates` | <code>[tuple](#tuple)[[int](#int), [int](#int)]</code> | Inclusive range of emitted covariates (default: (1, 6)). | *required*
 `n_informative` | <code>[tuple](#tuple)[[int](#int), [int](#int)]</code> | Inclusive range of informative covariates in a non-null group, capped at the covariate count (default: (1, 3)). | *required*
 `p_null` | <code>[float](#float)</code> | Probability that every covariate is a distractor (default: 0.15). | *required*
@@ -211,8 +256,9 @@ Name | Type | Description | Default
 `effect_share` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the additive effect's variance share ``Var(effect) / (Var(effect) + Var(base))`` on the calibration window, before target AR feedback (default: (0.1, 0.9)). | *required*
 `p_multiplicative` | <code>[float](#float)</code> | Probability of multiplicative composition ``base * exp(effect)`` for non-negative targets (default: 0.3). | *required*
 `log_effect_std` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the effect's standard deviation in log space under multiplicative composition, on the calibration window (default: (0.05, 0.7)). | *required*
-`p_count` | <code>[float](#float)</code> | Probability that a non-negative target is observed as Poisson or negative-binomial counts (default: 0). | *required*
+`p_count` | <code>[float](#float)</code> | Probability that a non-negative target is observed as Poisson or negative-binomial counts, whatever the grid of its own support (default: 0). | *required*
 `count_mean` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the mean count on the calibration window, log-uniform (default: (0.5, 50)). A group whose effect leaves almost no demand there is redrawn. | *required*
+`late_start` | <code>[LateStart](#synforecast.groups.drivers.LateStart) \| None</code> | Targets that start shortly before the forecast origin, with the covariates that have ``starts_with_target``. Needs a prior with a ``horizon`` (default: None). | *required*
 
 #### `RegressionSpec.count_mean`
 
@@ -223,7 +269,7 @@ count_mean: tuple[float, float] = (0.5, 50.0)
 #### `RegressionSpec.driver_pool`
 
 ```python
-driver_pool: tuple[DriverSpec, ...] = Field(default_factory=(lambda: tuple(default_driver_pool())), validate_default=True)
+driver_pool: tuple[DriverSpec | LinkedDrivers, ...] = Field(default_factory=(lambda: tuple(default_driver_pool())), validate_default=True)
 ```
 
 #### `RegressionSpec.effect_share`
@@ -258,7 +304,8 @@ kind: Literal['regression'] = 'regression'
 largest_lag: int
 ```
 
-Largest lag any term can read.
+Largest lag on the way from a hidden source, through the target, to a
+covariate that follows it.
 
 #### `RegressionSpec.largest_lead`
 
@@ -267,6 +314,12 @@ largest_lead: int
 ```
 
 Largest lead any term can read.
+
+#### `RegressionSpec.late_start`
+
+```python
+late_start: LateStart | None = None
+```
 
 #### `RegressionSpec.log_effect_std`
 
@@ -279,6 +332,30 @@ log_effect_std: tuple[float, float] = (0.05, 0.7)
 ```python
 model_config = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
 ```
+
+#### `RegressionSpec.model_copy`
+
+```python
+model_copy(*, update=None, deep=False)
+```
+
+Copy the spec, validating ``update`` like constructor arguments.
+
+pydantic's ``model_copy`` skips validation and keeps every value the
+original derived from its fields, such as a cached property.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`update` | <code>[Mapping](#collections.abc.Mapping)[[str](#str), [Any](#typing.Any)] \| None</code> | Field values to change in the copy. | <code>None</code>
+`deep` | <code>[bool](#bool)</code> | Deep-copy the spec when ``update`` is empty. | <code>False</code>
+
+**Raises:**
+
+Type | Description
+---- | -----------
+<code>[ValidationError](#ValidationError)</code> | If ``update`` holds an invalid value or an unknown field.
 
 #### `RegressionSpec.n_covariates`
 
@@ -375,7 +452,7 @@ target_pool: tuple[GeneratorSpec, ...] = Field(default_factory=(lambda: tuple(de
 
 ### `DriverSpec`
 
-Bases: <code>[_Spec](#synforecast.groups._Spec)</code>
+Bases: <code>[_Covariate](#synforecast.groups.drivers._Covariate)</code>
 
 A covariate of :class:`RegressionSpec`: its series, how the target
 responds to it, and how it is observed.
@@ -390,17 +467,19 @@ target ignores.
 
 Name | Type | Description | Default
 ---- | ---- | ----------- | -------
-`series` | <code>[GeneratorSpec](#synforecast.groups.GeneratorSpec)</code> | Dynamics of the covariate. | *required*
-`response` | <code>[Response](#synforecast.groups.Response) \| [Closure](#synforecast.groups.Closure) \| [Capacity](#synforecast.groups.Capacity) \| None</code> | How the target responds when the covariate is informative; None takes the mechanism's (default: None). | *required*
-`scale` | <code>[str](#str)</code> | How the covariate enters its effect. ``'window'`` standardizes it on the calibration window. Sparse covariates have no usable window statistics, so ``'unit'`` takes the values as they are (event flags) and ``'relative'`` takes relative deviations from the calibration-window mean, 20% being one unit (prices). One unit of these has the effect one standard deviation of a calibrated effect has; they get the linear and saturating kinds of ``edge_kinds``, or linear if it has neither (default: 'window'). | *required*
+`series` | <code>[GeneratorSpec](#synforecast.groups.series.GeneratorSpec)</code> | Dynamics of the covariate. | *required*
+`response` | <code>[Response](#synforecast.groups.drivers.Response) \| [Closure](#synforecast.groups.drivers.Closure) \| [Capacity](#synforecast.groups.drivers.Capacity) \| None</code> | How the target responds when the covariate is informative; None takes the mechanism's (default: None). | *required*
+`scale` | <code>[str](#str)</code> | The units in which the covariate enters its effect. ``'window'`` standardizes it on the calibration window. Sparse covariates have no usable window statistics, so ``'unit'`` takes the values as they are (event flags) and ``'relative'`` takes relative deviations from the calibration-window mean, 20% being one unit (prices). One unit of these has the effect one standard deviation of a calibrated effect has; they get the linear and saturating kinds of ``edge_kinds``, or linear if it has neither (default: 'window'). | *required*
 `sign` | <code>[int](#int) \| None</code> | Direction of the effect, 1 or -1, e.g. -1 for a price; None draws it. A covariate with a sign takes no part in interactions, which could turn its effect around (default: None). | *required*
 `p_known_future` | <code>[float](#float) \| None</code> | Probability that the covariate is known in the future; None takes the mechanism's (default: None). | *required*
-`forecast` | <code>[ForecastSpec](#synforecast.groups.ForecastSpec) \| None</code> | Forecasts of the covariate where it is known in the future. None takes the mechanism's, unless the covariate has another ``scale`` than ``'window'`` or is a closure or capacity: those are set in advance (default: None). | *required*
+`forecast` | <code>[ForecastSpec](#synforecast.groups.forecasts.ForecastSpec) \| None</code> | Forecasts of the covariate where it is known in the future. None takes the mechanism's, unless the series is set in advance (see :class:`ForecastSpec`) or the covariate is a closure or capacity (default: None). | *required*
+`starts_with_target` | <code>[bool](#bool)</code> | Whether the covariate starts with a target that starts late (:class:`LateStart`), as the promotions of a store do, or has a full history, as the weather does. Until then events and series with a lower bound of zero are zero, and prices and other series are missing (default: False). | *required*
 `weight` | <code>[float](#float)</code> | Chance of being drawn relative to the other entries of the pool (default: 1). | *required*
 
 <details class="example" open markdown="1">
 <summary>Example</summary>
 
+>>> from synforecast import GroupPrior, RegressionSpec
 >>> from synforecast.generators import PriceGenerator
 >>> price = DriverSpec(
 ...     series=GeneratorSpec(generator=PriceGenerator, support="nonnegative"),
@@ -411,6 +490,15 @@ Name | Type | Description | Default
 >>> prior = GroupPrior(mechanism=RegressionSpec(driver_pool=[price]))
 
 </details>
+
+#### `DriverSpec.before_opening`
+
+```python
+before_opening: float
+```
+
+What the covariate holds before a target starts that it starts with:
+nothing is on promotion, but there is no price yet.
 
 #### `DriverSpec.forecast`
 
@@ -423,6 +511,38 @@ forecast: ForecastSpec | None = None
 ```python
 model_config = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
 ```
+
+#### `DriverSpec.model_copy`
+
+```python
+model_copy(*, update=None, deep=False)
+```
+
+Copy the spec, validating ``update`` like constructor arguments.
+
+pydantic's ``model_copy`` skips validation and keeps every value the
+original derived from its fields, such as a cached property.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`update` | <code>[Mapping](#collections.abc.Mapping)[[str](#str), [Any](#typing.Any)] \| None</code> | Field values to change in the copy. | <code>None</code>
+`deep` | <code>[bool](#bool)</code> | Deep-copy the spec when ``update`` is empty. | <code>False</code>
+
+**Raises:**
+
+Type | Description
+---- | -----------
+<code>[ValidationError](#ValidationError)</code> | If ``update`` holds an invalid value or an unknown field.
+
+#### `DriverSpec.neutral`
+
+```python
+neutral: Rest
+```
+
+Where the target responds to it as if the covariate were not there.
 
 #### `DriverSpec.p_known_future`
 
@@ -454,6 +574,12 @@ series: GeneratorSpec
 sign: Literal[-1, 1] | None = None
 ```
 
+#### `DriverSpec.starts_with_target`
+
+```python
+starts_with_target: bool = False
+```
+
 #### `DriverSpec.weight`
 
 ```python
@@ -461,9 +587,460 @@ weight: float = Field(default=1.0, gt=0.0)
 ```
 
 
+### `LinkedDrivers`
+
+Bases: <code>[_Spec](#synforecast.groups.base._Spec)</code>
+
+Covariates that move together because they have a cause in common, or
+cause each other: an entry of the ``driver_pool`` of
+:class:`RegressionSpec` that holds several.
+
+Real covariates are rarely independent. A promotion lowers the price,
+switches on a flag and is advertised; warm weather moves the irradiance,
+the humidity and the ice cream campaign. A model has to learn how to divide
+an effect between covariates that move together, and that a covariate may
+predict the target without causing anything.
+
+A group draws one hidden ``source``, and every driver follows it as its
+:class:`Link` says. With probability ``p_chain`` a driver follows an
+earlier driver instead, so that causes pass through covariates, and with
+``n_causes`` it follows several of them. Some drivers can stay hidden
+(``n_hidden``): the next driver follows them, and nothing shows what it
+passes on. Apart from that the drivers are ordinary covariates, each with
+its own response and role, informative or not.
+
+The target can respond to a hidden series too, the source or a hidden
+driver, in groups where any of the drivers would be informative:
+
+- With probability ``p_proxy`` it responds to the hidden series instead of
+  to the drivers. They are then proxies: noisy views of the real cause,
+  which help to predict the target and have no effect of their own. One that
+  causes the hidden series has an indirect effect.
+- With probability ``p_confounded`` it responds to the hidden series and to
+  the informative drivers. That confounds their effects: a holiday raises
+  demand, and also brings a discount that raises it further.
+
+The target can also be a cause. With probability ``p_consequence`` a driver
+that is not informative follows the target, as returns follow sales, or
+follows it through another driver. It moves with the observed target, but
+has no effect on it. Such a driver is past-only unless it has a
+``p_known_future`` of its own; then its future reveals that of the target.
+Groups in which the target responds to nothing have no consequences either.
+
+The entry fills one slot of the group per driver, in random order and until
+the covariates of the group are complete, so a group may hold some of them
+only.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`source` | <code>[SourceSpec](#synforecast.groups.drivers.SourceSpec) \| [GeneratorSpec](#synforecast.groups.series.GeneratorSpec)</code> | The hidden cause, and how the target responds to it. | *required*
+`drivers` | <code>[list](#list)[[FollowerSpec](#synforecast.groups.drivers.FollowerSpec) \| [GeneratorSpec](#synforecast.groups.series.GeneratorSpec)]</code> | The covariates. | *required*
+`link` | <code>[Link](#synforecast.groups.drivers.Link)</code> | How the drivers without their own ``link`` follow their cause (default: ``Link()``). | *required*
+`n_drivers` | <code>[tuple](#tuple)[[int](#int), [int](#int)] \| None</code> | Inclusive range of the number of drivers a group draws from ``drivers``; None takes all (default: None). | *required*
+`n_hidden` | <code>[tuple](#tuple)[[int](#int), [int](#int)]</code> | Inclusive range of the number of further drivers that stay hidden (default: (0, 0)). | *required*
+`p_chain` | <code>[float](#float)</code> | Probability that a driver follows an earlier driver of the entry rather than the source (default: 0). | *required*
+`n_causes` | <code>[tuple](#tuple)[[int](#int), [int](#int)]</code> | Inclusive range of the number of causes of a driver: its first one, and others among the source and the earlier drivers, as far as there are (default: (1, 1)). | *required*
+`p_proxy` | <code>[float](#float)</code> | Probability that the target responds to a hidden series instead of to the drivers (default: 0). | *required*
+`p_confounded` | <code>[float](#float)</code> | Probability that the target responds to a hidden series as well as to the drivers; at most ``1 - p_proxy`` (default: 0). | *required*
+`p_consequence` | <code>[float](#float)</code> | Probability that a driver that is not informative follows the target (default: 0). | *required*
+`weight` | <code>[float](#float)</code> | Chance of being drawn relative to the other entries of the pool (default: 1). | *required*
+
+<details class="example" open markdown="1">
+<summary>Example</summary>
+
+>>> from synforecast import GroupPrior, RegressionSpec
+>>> from synforecast.generators import EventGenerator, PriceGenerator
+>>> price = GeneratorSpec(generator=PriceGenerator, support="nonnegative")
+>>> flag = GeneratorSpec(generator=EventGenerator, support="binary")
+>>> promotion = LinkedDrivers(
+...     source=flag,
+...     drivers=[
+...         FollowerSpec(series=price, scale="relative", sign=-1),
+...         FollowerSpec(series=flag, scale="unit", sign=1),
+...     ],
+...     link=Link(share=(0.6, 1.0)),
+... )
+>>> prior = GroupPrior(mechanism=RegressionSpec(driver_pool=[promotion]))
+
+</details>
+
+#### `LinkedDrivers.drivers`
+
+```python
+drivers: tuple[FollowerSpec, ...] = Field(min_length=2)
+```
+
+#### `LinkedDrivers.largest_lag`
+
+```python
+largest_lag: int
+```
+
+Largest lag behind the source, over a chain of drivers.
+
+#### `LinkedDrivers.largest_lag_behind_target`
+
+```python
+largest_lag_behind_target: int
+```
+
+Largest lag of a driver behind the target, over a chain of drivers.
+
+#### `LinkedDrivers.link`
+
+```python
+link: Link = Field(default_factory=Link)
+```
+
+#### `LinkedDrivers.model_config`
+
+```python
+model_config = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
+```
+
+#### `LinkedDrivers.model_copy`
+
+```python
+model_copy(*, update=None, deep=False)
+```
+
+Copy the spec, validating ``update`` like constructor arguments.
+
+pydantic's ``model_copy`` skips validation and keeps every value the
+original derived from its fields, such as a cached property.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`update` | <code>[Mapping](#collections.abc.Mapping)[[str](#str), [Any](#typing.Any)] \| None</code> | Field values to change in the copy. | <code>None</code>
+`deep` | <code>[bool](#bool)</code> | Deep-copy the spec when ``update`` is empty. | <code>False</code>
+
+**Raises:**
+
+Type | Description
+---- | -----------
+<code>[ValidationError](#ValidationError)</code> | If ``update`` holds an invalid value or an unknown field.
+
+#### `LinkedDrivers.n_causes`
+
+```python
+n_causes: tuple[int, int] = (1, 1)
+```
+
+#### `LinkedDrivers.n_drivers`
+
+```python
+n_drivers: tuple[int, int] | None = None
+```
+
+#### `LinkedDrivers.n_hidden`
+
+```python
+n_hidden: tuple[int, int] = (0, 0)
+```
+
+#### `LinkedDrivers.p_chain`
+
+```python
+p_chain: float = Field(default=0.0, ge=0.0, le=1.0)
+```
+
+#### `LinkedDrivers.p_confounded`
+
+```python
+p_confounded: float = Field(default=0.0, ge=0.0, le=1.0)
+```
+
+#### `LinkedDrivers.p_consequence`
+
+```python
+p_consequence: float = Field(default=0.0, ge=0.0, le=1.0)
+```
+
+#### `LinkedDrivers.p_proxy`
+
+```python
+p_proxy: float = Field(default=0.0, ge=0.0, le=1.0)
+```
+
+#### `LinkedDrivers.source`
+
+```python
+source: SourceSpec
+```
+
+#### `LinkedDrivers.weight`
+
+```python
+weight: float = Field(default=1.0, gt=0.0)
+```
+
+
+### `SourceSpec`
+
+Bases: <code>[_Driver](#synforecast.groups.drivers._Driver)</code>
+
+The hidden cause of :class:`LinkedDrivers`.
+
+An :class:`~synforecast.generators.EventGenerator`, or a series with a
+binary support, is a series of events, which last as long as it is not zero.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`series` | <code>[GeneratorSpec](#synforecast.groups.series.GeneratorSpec)</code> | Dynamics of the cause. | *required*
+`response` | <code>[Response](#synforecast.groups.drivers.Response) \| [Closure](#synforecast.groups.drivers.Closure) \| [Capacity](#synforecast.groups.drivers.Capacity) \| None</code> | How the target responds to it, in groups where it does (``p_proxy``, ``p_confounded``); None takes the mechanism's (default: None). | *required*
+`scale` | <code>[str](#str)</code> | The units of that response, as in :class:`DriverSpec` (default: 'window'). | *required*
+`sign` | <code>[int](#int) \| None</code> | Its direction, as in :class:`DriverSpec` (default: None). | *required*
+
+It always has a full history, also when the target starts late (see
+:class:`LateStart`).
+
+
+### `FollowerSpec`
+
+Bases: <code>[_Covariate](#synforecast.groups.drivers._Covariate)</code>
+
+A covariate of :class:`LinkedDrivers`, which follows a cause.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`series` | <code>[GeneratorSpec](#synforecast.groups.series.GeneratorSpec)</code> | Dynamics of its own. Events need an :class:`~synforecast.generators.EventGenerator`. | *required*
+`response, scale, sign, p_known_future, forecast, starts_with_target` |  | As in :class:`DriverSpec`. | *required*
+`link` | <code>[Link](#synforecast.groups.drivers.Link) \| None</code> | How the covariate follows its cause; None takes the ``link`` of its :class:`LinkedDrivers` (default: None). | *required*
+
+#### `FollowerSpec.before_opening`
+
+```python
+before_opening: float
+```
+
+What the covariate holds before a target starts that it starts with:
+nothing is on promotion, but there is no price yet.
+
+#### `FollowerSpec.forecast`
+
+```python
+forecast: ForecastSpec | None = None
+```
+
+#### `FollowerSpec.link`
+
+```python
+link: Link | None = None
+```
+
+#### `FollowerSpec.model_config`
+
+```python
+model_config = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
+```
+
+#### `FollowerSpec.model_copy`
+
+```python
+model_copy(*, update=None, deep=False)
+```
+
+Copy the spec, validating ``update`` like constructor arguments.
+
+pydantic's ``model_copy`` skips validation and keeps every value the
+original derived from its fields, such as a cached property.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`update` | <code>[Mapping](#collections.abc.Mapping)[[str](#str), [Any](#typing.Any)] \| None</code> | Field values to change in the copy. | <code>None</code>
+`deep` | <code>[bool](#bool)</code> | Deep-copy the spec when ``update`` is empty. | <code>False</code>
+
+**Raises:**
+
+Type | Description
+---- | -----------
+<code>[ValidationError](#ValidationError)</code> | If ``update`` holds an invalid value or an unknown field.
+
+#### `FollowerSpec.neutral`
+
+```python
+neutral: Rest
+```
+
+Where the target responds to it as if the covariate were not there.
+
+#### `FollowerSpec.p_known_future`
+
+```python
+p_known_future: float | None = Field(default=None, ge=0.0, le=1.0)
+```
+
+#### `FollowerSpec.response`
+
+```python
+response: Response | Closure | Capacity | None = None
+```
+
+#### `FollowerSpec.scale`
+
+```python
+scale: DriverScale = 'window'
+```
+
+#### `FollowerSpec.series`
+
+```python
+series: GeneratorSpec
+```
+
+#### `FollowerSpec.sign`
+
+```python
+sign: Literal[-1, 1] | None = None
+```
+
+#### `FollowerSpec.starts_with_target`
+
+```python
+starts_with_target: bool = False
+```
+
+
+### `Link`
+
+Bases: <code>[_EdgePrior](#synforecast.groups.terms._EdgePrior)</code>
+
+How a covariate follows its cause, or causes: the prior of the links of
+:class:`LinkedDrivers`.
+
+The covariate keeps dynamics of its own, and a ``share`` of it comes from
+its cause. What that means depends on the covariate:
+
+- A covariate drawn by an :class:`~synforecast.generators.EventGenerator`
+  or :class:`~synforecast.generators.PriceGenerator` takes part in that
+  share of the events of its cause: the flag is on, or the price is
+  discounted. Its own settings for when events happen (share, duration,
+  period) are not used. The events of a price are its promotions, not its
+  regular changes. If the cause has no events, its highest values are the
+  events (``event_share``), or its lowest for a price class that is not
+  from this library.
+- Any other covariate gets that share of its variance from its cause, which
+  enters through a sampled edge kind, lag and direction, as in
+  :class:`Response`. The covariate keeps its own level, variance and
+  support. Non-negative covariates without an upper bound follow in logs
+  and keep their own zeros.
+
+A covariate with several causes takes part in the events of all of them, or
+gets the share from a sum of its causes with random weights.
+
+A random walk as the cause of stationary covariates makes them
+cointegrated.
+
+The scales of a covariate and its causes, and how high the events of a
+cause are, come from the steps before the forecast origin, or from all steps
+in a prior without a ``horizon``.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`share` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the share of the covariate, of its events or its variance, that comes from the cause. At (1, 1) covariates with the same cause cannot be told apart by when their events happen (default: (0.3, 0.9)). | *required*
+`edge_kinds` | <code>[list](#list)[[str](#str)]</code> | How the cause enters; events only enter linearly (default: ``'linear'`` and ``'saturating'``). | *required*
+`max_lag` | <code>[int](#int)</code> | Largest lag behind the cause (default: 0). | *required*
+`p_adstock` | <code>[float](#float)</code> | Probability that the cause is spread over time by a geometric distributed lag (default: 0). | *required*
+`adstock_decay` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of its decay (default: (0.3, 0.9)). | *required*
+`sign` | <code>[int](#int) \| None</code> | Direction, 1 or -1. A covariate that gets a share of its variance rises with its cause, or falls with -1, also if the cause is a series of events; None draws one of the two. For a covariate that takes part in events, the highest values of its cause are the events, or the lowest with -1; None is 1. It joins the events of a cause that has them whatever the sign (default: None). | *required*
+`event_share` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the share of steps that count as events of a cause that has none itself. A cause that stays at its highest value for longer has all of those steps as events. At 0 no step is an event, and at 1 every step is (default: (0.05, 0.3)). | *required*
+
+#### `Link.adstock_decay`
+
+```python
+adstock_decay: tuple[float, float] = (0.3, 0.9)
+```
+
+#### `Link.edge_kinds`
+
+```python
+edge_kinds: tuple[EdgeKind, ...] = ('linear', 'saturating')
+```
+
+#### `Link.event_share`
+
+```python
+event_share: tuple[float, float] = (0.05, 0.3)
+```
+
+#### `Link.largest_lag`
+
+```python
+largest_lag: int
+```
+
+Largest lag the edge can read.
+
+#### `Link.max_lag`
+
+```python
+max_lag: int = Field(default=0, ge=0)
+```
+
+#### `Link.model_config`
+
+```python
+model_config = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
+```
+
+#### `Link.model_copy`
+
+```python
+model_copy(*, update=None, deep=False)
+```
+
+Copy the spec, validating ``update`` like constructor arguments.
+
+pydantic's ``model_copy`` skips validation and keeps every value the
+original derived from its fields, such as a cached property.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`update` | <code>[Mapping](#collections.abc.Mapping)[[str](#str), [Any](#typing.Any)] \| None</code> | Field values to change in the copy. | <code>None</code>
+`deep` | <code>[bool](#bool)</code> | Deep-copy the spec when ``update`` is empty. | <code>False</code>
+
+**Raises:**
+
+Type | Description
+---- | -----------
+<code>[ValidationError](#ValidationError)</code> | If ``update`` holds an invalid value or an unknown field.
+
+#### `Link.p_adstock`
+
+```python
+p_adstock: float = Field(default=0.0, ge=0.0, le=1.0)
+```
+
+#### `Link.share`
+
+```python
+share: tuple[float, float] = (0.3, 0.9)
+```
+
+#### `Link.sign`
+
+```python
+sign: Literal[-1, 1] | None = None
+```
+
+
 ### `Response`
 
-Bases: <code>[_Spec](#synforecast.groups._Spec)</code>
+Bases: <code>[_EdgePrior](#synforecast.groups.terms._EdgePrior)</code>
 
 How a target responds to a covariate: the prior of one main edge.
 
@@ -481,13 +1058,14 @@ Name | Type | Description | Default
 `adstock_decay` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of its decay (default: (0.3, 0.9)). | *required*
 `p_lead` | <code>[float](#float)</code> | Probability that the target anticipates a known-future covariate, instead of lagging it (default: 0). | *required*
 `max_lead` | <code>[int](#int)</code> | Largest lead in steps; at least 1 with ``p_lead`` (default: 0). | *required*
-`p_oscillation` | <code>[float](#float)</code> | Probability that a distributed lag oscillates, damped (default: 0). | *required*
+`p_oscillation` | <code>[float](#float)</code> | Probability that a distributed lag oscillates, damped; needs ``p_adstock`` (default: 0). | *required*
 `oscillation_period` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of its period in steps, log-uniform, at least 2 (default: (6, 48)). | *required*
 `p_rebound` | <code>[float](#float)</code> | Probability of an opposite rebound after the effect (default: 0). | *required*
 `rebound` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of its size relative to the effect (default: (0.1, 0.5)). | *required*
 `p_modulation` | <code>[float](#float)</code> | Probability that a hidden series moves the coefficient over time (default: 0). | *required*
 `modulation_depth` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of its relative amplitude, in [0, 1] (default: (0.3, 1)). | *required*
-`modulator_pool` | <code>[list](#list)[[GeneratorSpec](#synforecast.groups.GeneratorSpec)]</code> | The hidden series (default: :func:`default_modulator_pool`). | *required*
+`modulator_pool` | <code>[list](#list)[[GeneratorSpec](#synforecast.groups.series.GeneratorSpec)]</code> | The hidden series (default: :func:`default_modulator_pool`). | *required*
+`event_effect_std` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the std of the log size of an event's effect, whose mean over events is that of the covariate: one promotion works better than another, for reasons no covariate shows. Only for series of events, which last as long as they are not zero (default: (0, 0), every event has the same effect). | *required*
 
 #### `Response.adstock_decay`
 
@@ -499,6 +1077,12 @@ adstock_decay: tuple[float, float] = (0.3, 0.9)
 
 ```python
 edge_kinds: tuple[EdgeKind, ...] = _EDGE_KINDS
+```
+
+#### `Response.event_effect_std`
+
+```python
+event_effect_std: tuple[float, float] = (0.0, 0.0)
 ```
 
 #### `Response.kind`
@@ -540,6 +1124,30 @@ max_lead: int = Field(default=0, ge=0)
 ```python
 model_config = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
 ```
+
+#### `Response.model_copy`
+
+```python
+model_copy(*, update=None, deep=False)
+```
+
+Copy the spec, validating ``update`` like constructor arguments.
+
+pydantic's ``model_copy`` skips validation and keeps every value the
+original derived from its fields, such as a cached property.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`update` | <code>[Mapping](#collections.abc.Mapping)[[str](#str), [Any](#typing.Any)] \| None</code> | Field values to change in the copy. | <code>None</code>
+`deep` | <code>[bool](#bool)</code> | Deep-copy the spec when ``update`` is empty. | <code>False</code>
+
+**Raises:**
+
+Type | Description
+---- | -----------
+<code>[ValidationError](#ValidationError)</code> | If ``update`` holds an invalid value or an unknown field.
 
 #### `Response.modulation_depth`
 
@@ -596,9 +1204,114 @@ rebound: tuple[float, float] = (0.1, 0.5)
 ```
 
 
+### `LateStart`
+
+Bases: <code>[_Spec](#synforecast.groups.base._Spec)</code>
+
+Targets that start shortly before the forecast origin: a new store, or a
+new product.
+
+Their history shows little of how they respond to covariates, and what is
+planned after the origin can lie far outside it. The strength of the effects
+is that of any other target: it is set on the calibration window, which
+comes before the opening and is never shown.
+
+A non-negative target is zero before its opening, or missing. Any other
+target is missing there: only its records start late. The demand itself
+runs on unseen before the opening, but none of it waits for a
+:class:`Capacity`. Covariates with ``starts_with_target`` are empty until then
+too, and that is what the target and the covariates that follow them respond
+to, so none of their earlier promotions has an effect after the opening. With
+``scale='window'``, one whose mean is more than three stds above zero on the
+calibration window, such as a number of visitors, is at that mean for them
+instead: zero would be an extreme value of it, not the absence of an effect.
+The other covariates keep their history, and with it their effect.
+
+The hidden ``source`` of :class:`LinkedDrivers` cannot start with the target.
+Where the target responds to it (``p_proxy``, ``p_confounded``), its events
+from before the opening can still have an effect afterwards, through a lag, a
+distributed lag, a rebound or persistence, while the covariates that start
+with the target show none of them.
+
+A group in which nothing is sold, or shown, between the opening and the origin
+is redrawn, and does not start late on the last of the prior's
+``max_redraws``. So slightly fewer than ``p`` of the groups start late if
+demand is sparse. Needs a prior with a ``horizon``.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`p` | <code>[float](#float)</code> | Probability that a target starts late (default: 0.1). | *required*
+`min_steps` | <code>[int](#int)</code> | Fewest steps between the opening and the origin (default: 1). | *required*
+`max_share` | <code>[float](#float)</code> | Most of them, as a share of the history. The number is log-uniform in between; a history too short for ``min_steps`` does not start late (default: 0.5). | *required*
+`ramp` | <code>[tuple](#tuple)[[int](#int), [int](#int)]</code> | Inclusive range of the number of steps before a non-negative target is at its full level, which it approaches in equal parts (default: (0, 8)). | *required*
+`p_missing` | <code>[float](#float)</code> | Probability that a non-negative target is missing before the opening, instead of zero (default: 0.3). | *required*
+
+#### `LateStart.max_share`
+
+```python
+max_share: float = Field(default=0.5, gt=0.0, lt=1.0)
+```
+
+#### `LateStart.min_steps`
+
+```python
+min_steps: int = Field(default=1, ge=1)
+```
+
+#### `LateStart.model_config`
+
+```python
+model_config = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
+```
+
+#### `LateStart.model_copy`
+
+```python
+model_copy(*, update=None, deep=False)
+```
+
+Copy the spec, validating ``update`` like constructor arguments.
+
+pydantic's ``model_copy`` skips validation and keeps every value the
+original derived from its fields, such as a cached property.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`update` | <code>[Mapping](#collections.abc.Mapping)[[str](#str), [Any](#typing.Any)] \| None</code> | Field values to change in the copy. | <code>None</code>
+`deep` | <code>[bool](#bool)</code> | Deep-copy the spec when ``update`` is empty. | <code>False</code>
+
+**Raises:**
+
+Type | Description
+---- | -----------
+<code>[ValidationError](#ValidationError)</code> | If ``update`` holds an invalid value or an unknown field.
+
+#### `LateStart.p`
+
+```python
+p: float = Field(default=0.1, ge=0.0, le=1.0)
+```
+
+#### `LateStart.p_missing`
+
+```python
+p_missing: float = Field(default=0.3, ge=0.0, le=1.0)
+```
+
+#### `LateStart.ramp`
+
+```python
+ramp: tuple[int, int] = (0, 8)
+```
+
+
 ### `Closure`
 
-Bases: <code>[_Spec](#synforecast.groups._Spec)</code>
+Bases: <code>[_Spec](#synforecast.groups.base._Spec)</code>
 
 A covariate that shuts the target down while it is above zero.
 
@@ -626,10 +1339,34 @@ level: tuple[float, float] = (0.0, 0.3)
 model_config = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
 ```
 
+#### `Closure.model_copy`
+
+```python
+model_copy(*, update=None, deep=False)
+```
+
+Copy the spec, validating ``update`` like constructor arguments.
+
+pydantic's ``model_copy`` skips validation and keeps every value the
+original derived from its fields, such as a cached property.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`update` | <code>[Mapping](#collections.abc.Mapping)[[str](#str), [Any](#typing.Any)] \| None</code> | Field values to change in the copy. | <code>None</code>
+`deep` | <code>[bool](#bool)</code> | Deep-copy the spec when ``update`` is empty. | <code>False</code>
+
+**Raises:**
+
+Type | Description
+---- | -----------
+<code>[ValidationError](#ValidationError)</code> | If ``update`` holds an invalid value or an unknown field.
+
 
 ### `Capacity`
 
-Bases: <code>[_Spec](#synforecast.groups._Spec)</code>
+Bases: <code>[_Spec](#synforecast.groups.base._Spec)</code>
 
 A covariate that caps a non-negative target. Other targets draw no
 covariate with this response.
@@ -639,6 +1376,14 @@ covariate with this response.
 Name | Type | Description | Default
 ---- | ---- | ----------- | -------
 `ratio` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the mean capacity relative to the mean target (default: (0.6, 1.6)). | *required*
+`p_backlog` | <code>[float](#float)</code> | Probability that demand above the capacity waits instead of being lost, so that the target stays at its capacity after a peak (default: 0). | *required*
+`backlog` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the share of what waits that is still there at the next step, also while a :class:`Closure` shuts the target down; the rest gives up (default: (0.5, 1)). | *required*
+
+#### `Capacity.backlog`
+
+```python
+backlog: tuple[float, float] = (0.5, 1.0)
+```
 
 #### `Capacity.kind`
 
@@ -652,6 +1397,36 @@ kind: Literal['capacity'] = 'capacity'
 model_config = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
 ```
 
+#### `Capacity.model_copy`
+
+```python
+model_copy(*, update=None, deep=False)
+```
+
+Copy the spec, validating ``update`` like constructor arguments.
+
+pydantic's ``model_copy`` skips validation and keeps every value the
+original derived from its fields, such as a cached property.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`update` | <code>[Mapping](#collections.abc.Mapping)[[str](#str), [Any](#typing.Any)] \| None</code> | Field values to change in the copy. | <code>None</code>
+`deep` | <code>[bool](#bool)</code> | Deep-copy the spec when ``update`` is empty. | <code>False</code>
+
+**Raises:**
+
+Type | Description
+---- | -----------
+<code>[ValidationError](#ValidationError)</code> | If ``update`` holds an invalid value or an unknown field.
+
+#### `Capacity.p_backlog`
+
+```python
+p_backlog: float = Field(default=0.0, ge=0.0, le=1.0)
+```
+
 #### `Capacity.ratio`
 
 ```python
@@ -661,7 +1436,7 @@ ratio: tuple[float, float] = (0.6, 1.6)
 
 ### `FixedRegressionSpec`
 
-Bases: <code>[_Spec](#synforecast.groups._Spec)</code>
+Bases: <code>[ComposedSpec](#synforecast.groups.compose.ComposedSpec)</code>
 
 A fully specified regression: explicit drivers, terms and noise.
 
@@ -674,23 +1449,24 @@ y[t] = target_ar * y[t-1] + intercept + base[t] + sum(terms)[t] + noise[t]
 on the raw (unstandardized) driver values, with ``base = 0`` when
 ``target`` is None and Gaussian ``noise`` of std ``noise_std``. Used for
 probes and controlled experiments. Rules (``switch``, ``capacity``) act on
-``y`` in its own units, with 0 as the rest level. ``n_distractors`` extra covariates are
-drawn from the driver specs in turn and enter no term. All covariates get
-the same ``role``.
+``y`` in its own units. The rest level is the lower bound of the target's
+support, else 0, or the upper bound if that is negative. ``n_distractors``
+extra covariates are drawn from the driver specs in turn and enter no term.
+All covariates get the same ``role``.
 
 **Parameters:**
 
 Name | Type | Description | Default
 ---- | ---- | ----------- | -------
-`drivers` | <code>[list](#list)[[GeneratorSpec](#synforecast.groups.GeneratorSpec)]</code> | Informative drivers; terms index them. | *required*
-`terms` | <code>[list](#list)[[Term](#synforecast.groups.Term)]</code> | Effect terms. | *required*
+`drivers` | <code>[list](#list)[[GeneratorSpec](#synforecast.groups.series.GeneratorSpec)]</code> | Informative drivers; terms index them. | *required*
+`terms` | <code>[list](#list)[[Term](#synforecast.groups.terms.Term)]</code> | Effect terms. | *required*
 `intercept` | <code>[float](#float)</code> | Constant (default: 0). | *required*
 `noise_std` | <code>[float](#float)</code> | Std of additive Gaussian noise (default: 0). | *required*
 `target_ar` | <code>[float](#float)</code> | Target AR(1) coefficient in [0, 1) (default: 0). | *required*
-`target` | <code>[GeneratorSpec](#synforecast.groups.GeneratorSpec) \| None</code> | Target base dynamics, or None for a zero base (default: None). | *required*
+`target` | <code>[GeneratorSpec](#synforecast.groups.series.GeneratorSpec) \| None</code> | Target base dynamics, or None for a zero base (default: None). | *required*
 `n_distractors` | <code>[int](#int)</code> | Uninformative covariates (default: 0). | *required*
 `role` | <code>[str](#str)</code> | Role of every covariate, 'future' or 'past' (default: 'future'). | *required*
-`forecast` | <code>[ForecastSpec](#synforecast.groups.ForecastSpec) \| None</code> | Known-future covariates that are forecasts of their driver; needs ``role='future'`` (default: None). | *required*
+`forecast` | <code>[ForecastSpec](#synforecast.groups.forecasts.ForecastSpec) \| None</code> | Known-future covariates that are forecasts of their driver; needs ``role='future'`` (default: None). | *required*
 
 #### `FixedRegressionSpec.drivers`
 
@@ -746,6 +1522,30 @@ Largest lead any term reads.
 model_config = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
 ```
 
+#### `FixedRegressionSpec.model_copy`
+
+```python
+model_copy(*, update=None, deep=False)
+```
+
+Copy the spec, validating ``update`` like constructor arguments.
+
+pydantic's ``model_copy`` skips validation and keeps every value the
+original derived from its fields, such as a cached property.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`update` | <code>[Mapping](#collections.abc.Mapping)[[str](#str), [Any](#typing.Any)] \| None</code> | Field values to change in the copy. | <code>None</code>
+`deep` | <code>[bool](#bool)</code> | Deep-copy the spec when ``update`` is empty. | <code>False</code>
+
+**Raises:**
+
+Type | Description
+---- | -----------
+<code>[ValidationError](#ValidationError)</code> | If ``update`` holds an invalid value or an unknown field.
+
 #### `FixedRegressionSpec.n_distractors`
 
 ```python
@@ -785,7 +1585,7 @@ terms: tuple[Term, ...]
 
 ### `CoupledSpec`
 
-Bases: <code>[_Spec](#synforecast.groups._Spec)</code>
+Bases: <code>[MechanismSpec](#synforecast.groups.mechanism.MechanismSpec)</code>
 
 Related channels from one base generator, coupled cotemporaneously
 and by lead-lag (a Chronos-2-style multivariatizer).
@@ -832,7 +1632,7 @@ of the reference code.
 
 Name | Type | Description | Default
 ---- | ---- | ----------- | -------
-`base_pool` | <code>[list](#list)[[GeneratorSpec](#synforecast.groups.GeneratorSpec)]</code> | Base dynamics, one spec per group (default: :func:`default_target_pool`). | *required*
+`base_pool` | <code>[list](#list)[[GeneratorSpec](#synforecast.groups.series.GeneratorSpec)]</code> | Base dynamics, one spec per group (default: :func:`default_target_pool`). | *required*
 `n_channels` | <code>[tuple](#tuple)[[int](#int), [int](#int)]</code> | Inclusive range of channels (default: (2, 6)). | *required*
 `couplings` | <code>[list](#list)[[str](#str)]</code> | Subset of ['mixing', 'leadlag'], applied in that order (default: both). | *required*
 `mixing_strength` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the mixing strength in [0, 1) (default: (0.2, 0.9)). | *required*
@@ -841,7 +1641,7 @@ Name | Type | Description | Default
 `p_leadlag` | <code>[float](#float)</code> | Probability that a non-first channel becomes a lead-lag copy (default: 0.5). | *required*
 `targets` | <code>[str](#str)</code> | 'all', 'one' or 'followers', which needs the 'leadlag' coupling (default: 'all'). | *required*
 `p_known_future` | <code>[float](#float)</code> | Probability that a covariate is known in the future under ``targets='one'`` and ``'followers'`` (default: 0.5). | *required*
-`forecast` | <code>[ForecastSpec](#synforecast.groups.ForecastSpec) \| None</code> | Known-future covariates that are forecasts of their channel; needs covariates, so not ``targets='all'`` (default: None). | *required*
+`forecast` | <code>[ForecastSpec](#synforecast.groups.forecasts.ForecastSpec) \| None</code> | Known-future covariates that are forecasts of their channel; needs covariates, so not ``targets='all'`` (default: None). | *required*
 
 #### `CoupledSpec.base_pool`
 
@@ -890,6 +1690,14 @@ largest_lag: int
 Largest accumulated lead-lag offset: a lead-lag source can itself be
 a lead-lag copy, so chains reach ``(n_channels - 1) * max lag``.
 
+#### `CoupledSpec.largest_lead`
+
+```python
+largest_lead: int
+```
+
+Largest lead the mechanism can read.
+
 #### `CoupledSpec.mixing_strength`
 
 ```python
@@ -901,6 +1709,30 @@ mixing_strength: tuple[float, float] = (0.2, 0.9)
 ```python
 model_config = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
 ```
+
+#### `CoupledSpec.model_copy`
+
+```python
+model_copy(*, update=None, deep=False)
+```
+
+Copy the spec, validating ``update`` like constructor arguments.
+
+pydantic's ``model_copy`` skips validation and keeps every value the
+original derived from its fields, such as a cached property.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`update` | <code>[Mapping](#collections.abc.Mapping)[[str](#str), [Any](#typing.Any)] \| None</code> | Field values to change in the copy. | <code>None</code>
+`deep` | <code>[bool](#bool)</code> | Deep-copy the spec when ``update`` is empty. | <code>False</code>
+
+**Raises:**
+
+Type | Description
+---- | -----------
+<code>[ValidationError](#ValidationError)</code> | If ``update`` holds an invalid value or an unknown field.
 
 #### `CoupledSpec.n_channels`
 
@@ -935,7 +1767,7 @@ targets: Literal['all', 'one', 'followers'] = 'all'
 
 ### `VARXSpec`
 
-Bases: <code>[_Spec](#synforecast.groups._Spec)</code>
+Bases: <code>[MechanismSpec](#synforecast.groups.mechanism.MechanismSpec)</code>
 
 A linear VAR panel of several targets driven by regressors with known
 effects, for benchmarking forecasters that use regressors.
@@ -1056,11 +1888,43 @@ largest_lag: int
 
 Largest lag of the process.
 
+#### `VARXSpec.largest_lead`
+
+```python
+largest_lead: int
+```
+
+Largest lead the mechanism can read.
+
 #### `VARXSpec.model_config`
 
 ```python
 model_config = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
 ```
+
+#### `VARXSpec.model_copy`
+
+```python
+model_copy(*, update=None, deep=False)
+```
+
+Copy the spec, validating ``update`` like constructor arguments.
+
+pydantic's ``model_copy`` skips validation and keeps every value the
+original derived from its fields, such as a cached property.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`update` | <code>[Mapping](#collections.abc.Mapping)[[str](#str), [Any](#typing.Any)] \| None</code> | Field values to change in the copy. | <code>None</code>
+`deep` | <code>[bool](#bool)</code> | Deep-copy the spec when ``update`` is empty. | <code>False</code>
+
+**Raises:**
+
+Type | Description
+---- | -----------
+<code>[ValidationError](#ValidationError)</code> | If ``update`` holds an invalid value or an unknown field.
 
 #### `VARXSpec.n_clusters`
 
@@ -1099,14 +1963,155 @@ sparsity: float = Field(default=0.1, gt=0.0, le=1.0)
 ```
 
 
-### `EnergySpec`
+### `SimulationSpec`
 
-Bases: <code>[_Spec](#synforecast.groups._Spec)</code>
+Bases: <code>[MechanismSpec](#synforecast.groups.mechanism.MechanismSpec)</code>
 
-Load, solar, wind power or price driven by latent weather.
+A target and covariates that are all read off one simulated system.
 
-Per group, one site's cloud cover, temperature and wind are drawn as
-latent processes on the prior's calendar, and one target responds to them:
+A regression adds the effects of separate covariates to a base series. Here
+one latent system is simulated, and the target and its covariates are
+computed from it, so they have the shapes and the consistency that the
+system imposes. What is simulated comes from a ``simulator``, one per domain;
+this mechanism is the same for all: it picks the covariates, hides or issues
+their future, adds distractors and records the truth.
+
+A covariate known in the future is a *forecast*; one that is not
+(probability ``1 - p_known_future``) is the past-only measurement. One
+forecast system (:class:`ForecastSpec`) covers the group: errors enter the
+latent states of the system, and every variable derived from them follows, so
+that forecasts are consistent with each other. With a ``horizon`` on the
+prior, errors after the origin are fresh and grow with the lead time.
+Distractors are variables of an unrelated system.
+
+Hours and weekdays follow the prior's timestamps, read as UTC and moved to
+the system's own whole-hour offset. The position in the year is drawn per
+group, since every group starts at the prior's ``start_datetime``.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`simulator` | <code>[Simulator](#synforecast.groups.simulation.Simulator)</code> | What is simulated, such as an :class:`EnergySimulator`. | *required*
+`n_covariates` | <code>[tuple](#tuple)[[int](#int), [int](#int)]</code> | Inclusive range of the covariates of the target's own system, capped at those a target has; the first one always enters the target's response (default: (1, 3)). | *required*
+`n_distractors` | <code>[tuple](#tuple)[[int](#int), [int](#int)]</code> | Inclusive range of the covariates of an unrelated system (default: (0, 1)). | *required*
+`p_known_future` | <code>[float](#float)</code> | Probability that a covariate is known in the future (default: 0.9). | *required*
+`forecast` | <code>[ForecastSpec](#synforecast.groups.forecasts.ForecastSpec) \| None</code> | The group's forecast system. Its ``p`` is per group; without forecasts, known-future covariates are the realized ones (default: ``ForecastSpec(error=(0.05, 0.6))``). | *required*
+`noise` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the target noise, relative to the target's level, or to its std if it has no natural level, such as a price (default: (0.005, 0.05)). | *required*
+`log10_scale` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the log10 unit of targets with a level (default: (0, 4)). | *required*
+
+#### `SimulationSpec.forecast`
+
+```python
+forecast: ForecastSpec | None = ForecastSpec(error=(0.05, 0.6))
+```
+
+#### `SimulationSpec.generator_specs`
+
+```python
+generator_specs()
+```
+
+Every generator spec the mechanism can draw from.
+
+#### `SimulationSpec.kind`
+
+```python
+kind: Literal['simulation'] = 'simulation'
+```
+
+#### `SimulationSpec.largest_lag`
+
+```python
+largest_lag: int
+```
+
+Largest lag the mechanism can read.
+
+#### `SimulationSpec.largest_lead`
+
+```python
+largest_lead: int
+```
+
+Largest lead the mechanism can read.
+
+#### `SimulationSpec.log10_scale`
+
+```python
+log10_scale: tuple[float, float] = (0.0, 4.0)
+```
+
+#### `SimulationSpec.model_config`
+
+```python
+model_config = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
+```
+
+#### `SimulationSpec.model_copy`
+
+```python
+model_copy(*, update=None, deep=False)
+```
+
+Copy the spec, validating ``update`` like constructor arguments.
+
+pydantic's ``model_copy`` skips validation and keeps every value the
+original derived from its fields, such as a cached property.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`update` | <code>[Mapping](#collections.abc.Mapping)[[str](#str), [Any](#typing.Any)] \| None</code> | Field values to change in the copy. | <code>None</code>
+`deep` | <code>[bool](#bool)</code> | Deep-copy the spec when ``update`` is empty. | <code>False</code>
+
+**Raises:**
+
+Type | Description
+---- | -----------
+<code>[ValidationError](#ValidationError)</code> | If ``update`` holds an invalid value or an unknown field.
+
+#### `SimulationSpec.n_covariates`
+
+```python
+n_covariates: tuple[int, int] = (1, 3)
+```
+
+#### `SimulationSpec.n_distractors`
+
+```python
+n_distractors: tuple[int, int] = (0, 1)
+```
+
+#### `SimulationSpec.noise`
+
+```python
+noise: tuple[float, float] = (0.005, 0.05)
+```
+
+#### `SimulationSpec.p_known_future`
+
+```python
+p_known_future: float = Field(default=0.9, ge=0.0, le=1.0)
+```
+
+#### `SimulationSpec.simulator`
+
+```python
+simulator: SerializeAsAny[Simulator]
+```
+
+
+### `EnergySimulator`
+
+Bases: <code>[Simulator](#synforecast.groups.simulation.Simulator)</code>
+
+The weather of a site, and the load, solar power, wind power or price that
+follows from it: what :func:`energy_prior` simulates.
+
+One site's cloud cover, temperature and wind are drawn as latent processes on
+its local clock, and one target responds to them:
 
 - ``"load"``: a workday/weekend demand profile raised by heating and
   cooling degrees with thermal inertia, sometimes net of embedded solar;
@@ -1114,106 +2119,285 @@ latent processes on the prior's calendar, and one target responds to them:
 - ``"wind"``: a power curve with cut-in, rated and cut-out speeds;
 - ``"price"``: a convex supply curve on load net of wind and solar.
 
-A covariate known in the future is a *forecast*; one that is not
-(probability ``1 - p_known_future``) is the past-only measurement. One
-forecast system (:class:`ForecastSpec`) covers the group: errors enter the latent weather, and
-derived covariates (irradiance, wind speed, the load and renewables
-forecasts of a price group) follow from the forecast weather, so they are
-consistent with each other. With a ``horizon`` on the prior, errors after
-the origin are fresh and grow with the lead time. Distractors are weather
-of an unrelated site.
-
-Hours and weekdays follow the prior's timestamps, read as UTC and moved to
-the site's own whole-hour offset. The position in the year is drawn per
-group, since every group starts at the prior's ``start_datetime``. The
-prior needs a fixed sub-daily frequency that divides a day.
+The covariates are the weather, and the load and renewable generation for a
+price. Needs a fixed sub-daily frequency that divides a day.
 
 **Parameters:**
 
 Name | Type | Description | Default
 ---- | ---- | ----------- | -------
 `targets` | <code>[list](#list)[[str](#str)]</code> | Target kinds, equally likely (default: all). | *required*
-`n_covariates` | <code>[tuple](#tuple)[[int](#int), [int](#int)]</code> | Inclusive range of the covariates of the target's own site, capped at the kinds a target has (load four, solar and price three, wind two); the first one always enters the target's response (default: (1, 3)). | *required*
-`n_distractors` | <code>[tuple](#tuple)[[int](#int), [int](#int)]</code> | Inclusive range of the covariates of an unrelated site (default: (0, 1)). | *required*
-`p_known_future` | <code>[float](#float)</code> | Probability that a covariate is known in the future (default: 0.9). | *required*
-`forecast` | <code>[ForecastSpec](#synforecast.groups.ForecastSpec) \| None</code> | The group's forecast system. Its ``p`` is per group; without forecasts, known-future covariates are the realized weather (default: ``ForecastSpec(error=(0.05, 0.6))``). | *required*
-`noise` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the target noise relative to its level (load, solar, wind) or std (price) (default: (0.005, 0.05)). | *required*
-`log10_scale` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the log10 unit of load, solar and wind targets (default: (0, 4)). | *required*
 
-#### `EnergySpec.forecast`
+#### `EnergySimulator.covariates`
 
 ```python
-forecast: ForecastSpec | None = ForecastSpec(error=(0.05, 0.6))
+covariates: dict[str, tuple[str, ...]] = {'load': ('temperature', 'irradiance', 'cloud', 'wind_speed'), 'solar': ('irradiance', 'cloud', 'temperature'), 'wind': ('wind_speed', 'temperature'), 'price': ('load', 'renewables', 'wind_speed')}
 ```
 
-#### `EnergySpec.generator_specs`
+#### `EnergySimulator.draw_response`
 
 ```python
-generator_specs()
+draw_response(target, system, clock, burn_in, rng)
 ```
 
-Energy groups draw no generator series.
+#### `EnergySimulator.draw_system`
 
-#### `EnergySpec.kind`
+```python
+draw_system(rng, clock)
+```
+
+#### `EnergySimulator.kind`
 
 ```python
 kind: Literal['energy'] = 'energy'
 ```
 
-#### `EnergySpec.largest_lag`
-
-```python
-largest_lag: int
-```
-
-The responses read no fixed lag.
-
-#### `EnergySpec.log10_scale`
-
-```python
-log10_scale: tuple[float, float] = (0.0, 4.0)
-```
-
-#### `EnergySpec.model_config`
+#### `EnergySimulator.model_config`
 
 ```python
 model_config = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
 ```
 
-#### `EnergySpec.n_covariates`
+#### `EnergySimulator.model_copy`
 
 ```python
-n_covariates: tuple[int, int] = (1, 3)
+model_copy(*, update=None, deep=False)
 ```
 
-#### `EnergySpec.n_distractors`
+Copy the spec, validating ``update`` like constructor arguments.
+
+pydantic's ``model_copy`` skips validation and keeps every value the
+original derived from its fields, such as a cached property.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`update` | <code>[Mapping](#collections.abc.Mapping)[[str](#str), [Any](#typing.Any)] \| None</code> | Field values to change in the copy. | <code>None</code>
+`deep` | <code>[bool](#bool)</code> | Deep-copy the spec when ``update`` is empty. | <code>False</code>
+
+**Raises:**
+
+Type | Description
+---- | -----------
+<code>[ValidationError](#ValidationError)</code> | If ``update`` holds an invalid value or an unknown field.
+
+#### `EnergySimulator.step_hours`
 
 ```python
-n_distractors: tuple[int, int] = (0, 1)
+step_hours(freq)
 ```
 
-#### `EnergySpec.noise`
+Hours between two steps at ``freq``, which must divide a day.
+
+#### `EnergySimulator.steps_per_day`
 
 ```python
-noise: tuple[float, float] = (0.005, 0.05)
+steps_per_day(freq)
 ```
 
-#### `EnergySpec.p_known_future`
+Steps of a day at ``freq``. Raises if it is not a fixed sub-daily
+frequency that divides a day.
+
+#### `EnergySimulator.supports`
 
 ```python
-p_known_future: float = Field(default=0.9, ge=0.0, le=1.0)
+supports: dict[str, Support] = {'load': NONNEGATIVE, 'renewables': NONNEGATIVE, 'temperature': REAL, 'irradiance': NONNEGATIVE, 'cloud': FRACTION, 'wind_speed': NONNEGATIVE}
 ```
 
-#### `EnergySpec.targets`
+#### `EnergySimulator.surroundings`
+
+```python
+surroundings: tuple[str, ...] = ('temperature', 'irradiance', 'cloud', 'wind_speed')
+```
+
+#### `EnergySimulator.targets`
 
 ```python
 targets: tuple[EnergyTarget, ...] = get_args(EnergyTarget)
 ```
 
 
+### `Simulator`
+
+Bases: <code>[_Spec](#synforecast.groups.base._Spec)</code>
+
+What a domain supplies to :class:`SimulationSpec`: its variables, a random
+system, and the response of a target to it.
+
+A subclass is all that another domain needs. It implements
+:meth:`draw_system`, which returns a :class:`System`, and
+:meth:`draw_response`, which returns a :class:`SystemResponse`, and defines
+the attributes below. Change the ``kind`` when the draws of a simulator change:
+recipes of the earlier one replay with any simulator of the same ``kind`` and
+settings.
+
+**Attributes:**
+
+Name | Type | Description
+---- | ---- | -----------
+[`kind`](#synforecast.groups.Simulator.kind) | <code>[str](#str)</code> | A field whose default is the simulator's own name, in the JSON of a prior and in recipes. Instances cannot change it. Required.
+[`targets`](#synforecast.groups.Simulator.targets) | <code>[tuple](#tuple)[[str](#str), ...]</code> | A field with the kinds of target, equally likely. Required.
+[`covariates`](#synforecast.groups.Simulator.covariates) | <code>[ClassVar](#typing.ClassVar)[[dict](#dict)[[str](#str), [tuple](#tuple)[[str](#str), ...]]]</code> | The covariates of every target; the first is always among them, and enters its response. Required.
+[`supports`](#synforecast.groups.Simulator.supports) | <code>[ClassVar](#typing.ClassVar)[[dict](#dict)[[str](#str), [Support](#synforecast.support.Support)]]</code> | The values of every variable in ``covariates`` and ``surroundings``. Required.
+[`surroundings`](#synforecast.groups.Simulator.surroundings) | <code>[ClassVar](#typing.ClassVar)[[tuple](#tuple)[[str](#str), ...]]</code> | The variables an unrelated system can add as distractors (default: none).
+
+<details class="example" open markdown="1">
+<summary>Example</summary>
+
+>>> from dataclasses import dataclass
+>>> from typing import ClassVar
+>>> import numpy as np
+>>> from synforecast import GroupPrior, SimulationSpec, Support
+>>> @dataclass(frozen=True)
+... class Tank(System):
+...     states: ClassVar[tuple[str, ...]] = ("inflow",)
+...     inflow: np.ndarray
+>>> class Level(SystemResponse):
+...     informative = frozenset(&#123;"inflow"&#125;)
+...     support = Support()
+...     relative = False
+...
+...     def __init__(self, gain):
+...         self.record = &#123;"gain": gain&#125;
+...
+...     def __call__(self, system):
+...         return self.record["gain"] * system.inflow
+>>> class TankSimulator(Simulator):
+...     kind: str = "example tank"
+...     targets: tuple[str, ...] = ("level",)
+...     covariates: ClassVar = &#123;"level": ("inflow",)&#125;
+...     supports: ClassVar = &#123;"inflow": Support()&#125;
+...
+...     def draw_system(self, rng, clock):
+...         return Tank(&#123;&#125;, rng.standard_normal(len(clock.hour)))
+...
+...     def draw_response(self, target, system, clock, burn_in, rng):
+...         return Level(gain=float(rng.uniform(1.0, 3.0)))
+>>> spec = SimulationSpec(simulator=TankSimulator(), n_distractors=(0, 0))
+>>> GroupPrior(mechanism=spec).sample(2, seed=0)[0].roles.count("target")
+1
+
+</details>
+
+#### `Simulator.draw_system`
+
+```python
+draw_system(rng, clock)
+```
+
+A random system at the times of ``clock``.
+
+#### `Simulator.draw_response`
+
+```python
+draw_response(target, system, clock, burn_in, rng)
+```
+
+A random response of ``target``, which may be sized on the first
+``burn_in`` steps of the system.
+
+#### `Simulator.step_hours`
+
+```python
+step_hours(freq)
+```
+
+Hours between two steps at ``freq``. Raises if the simulator cannot
+use it: it needs steps of the same length.
+
+
+### `System`
+
+```python
+System(record)
+```
+
+One simulated system: its latent paths, and the variables that follow from
+them. Subclasses are frozen dataclasses with a field per latent path and a
+property for every variable derived from them.
+
+**Attributes:**
+
+Name | Type | Description
+---- | ---- | -----------
+[`states`](#synforecast.groups.System.states) | <code>[ClassVar](#typing.ClassVar)[[tuple](#tuple)[[str](#str), ...]]</code> | Names of the fields with the latent paths. The errors of a forecast enter these, and the derived variables follow. Needed for forecasts.
+[`record`](#synforecast.groups.System.record) | <code>[dict](#dict)</code> | The parameters that define the system, for the recipe.
+
+#### `System.record`
+
+```python
+record: dict[str, Any]
+```
+
+#### `System.states`
+
+```python
+states: tuple[str, ...] = ()
+```
+
+
+### `SystemResponse`
+
+How a target follows from a :class:`System`. Subclasses implement
+:meth:`__call__`.
+
+**Attributes:**
+
+Name | Type | Description
+---- | ---- | -----------
+[`record`](#synforecast.groups.SystemResponse.record) | <code>[dict](#dict)</code> | The parameters that define the response, for the recipe. Required.
+[`support`](#synforecast.groups.SystemResponse.support) | <code>[Support](#synforecast.support.Support)</code> | The values of the target. Required.
+[`informative`](#synforecast.groups.SystemResponse.informative) | <code>[frozenset](#frozenset)[[str](#str)]</code> | The variables that enter the target, among them the first covariate of the target. Required.
+[`relative`](#synforecast.groups.SystemResponse.relative) | <code>[bool](#bool)</code> | Whether the target is a share of some level. Then it gets a random unit, and noise relative to its level instead of its variation (default: True).
+
+#### `SystemResponse.__call__`
+
+```python
+__call__(system)
+```
+
+The target without noise.
+
+#### `SystemResponse.read`
+
+```python
+read(variable, system)
+```
+
+A covariate: a variable of the system unless a subclass has others.
+
+
+### `Clock`
+
+```python
+Clock(step_hours, hour, day, weekday, day_of_year)
+```
+
+Local time of a system at every step of a path.
+
+**Attributes:**
+
+Name | Type | Description
+---- | ---- | -----------
+[`step_hours`](#synforecast.groups.Clock.step_hours) | <code>[float](#float)</code> | Hours between two steps.
+[`hour`](#synforecast.groups.Clock.hour) | <code>[ndarray](#numpy.ndarray)</code> | Hour of the day, in [0, 24).
+[`day`](#synforecast.groups.Clock.day) | <code>[ndarray](#numpy.ndarray)</code> | Whole days since the first step.
+[`weekday`](#synforecast.groups.Clock.weekday) | <code>[ndarray](#numpy.ndarray)</code> | Day of the week; Monday is 0.
+[`day_of_year`](#synforecast.groups.Clock.day_of_year) | <code>[ndarray](#numpy.ndarray)</code> | In [0, 365).
+
+#### `Clock.per_step`
+
+```python
+per_step(hourly_phi)
+```
+
+AR coefficient per step of a coefficient given per hour.
+
+
 ### `ForecastSpec`
 
-Bases: <code>[_Spec](#synforecast.groups._Spec)</code>
+Bases: <code>[_Spec](#synforecast.groups.base._Spec)</code>
 
 Known-future covariates that are forecasts, not the realized series.
 
@@ -1225,8 +2409,13 @@ errors after the forecast origin are those of a single forecast run: fresh,
 and growing with the lead time. The forecast replaces the emitted channel
 only; the target responds to the realized series.
 
+Only what is measured has forecasts. Events, prices, setpoints and schedules
+are set in advance (:attr:`~synforecast.base.BaseGenerator.nature`), as is
+every series with a binary support: known in the future, they are known as
+they are, unless their :class:`DriverSpec` has a ``forecast`` of its own.
+
 Used by ``forecast`` of :class:`RegressionSpec`, :class:`DriverSpec`,
-:class:`FixedRegressionSpec`, :class:`CoupledSpec` and :class:`EnergySpec`,
+:class:`FixedRegressionSpec`, :class:`CoupledSpec` and :func:`energy_prior`,
 and by ``target_forecast`` of :class:`RegressionSpec`. :class:`VARXSpec`
 has no forecasts: its oracle needs the realized regressors.
 
@@ -1245,6 +2434,7 @@ Name | Type | Description | Default
 <details class="example" open markdown="1">
 <summary>Example</summary>
 
+>>> from synforecast import GroupPrior, RegressionSpec
 >>> weather = ForecastSpec(error=(0.1, 0.3), p_bias=0.0)
 >>> prior = GroupPrior(
 ...     mechanism=RegressionSpec(forecast=weather), horizon=(24, 24)
@@ -1275,6 +2465,30 @@ growth: tuple[float, float] = (0.0, 4.0)
 ```python
 model_config = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
 ```
+
+#### `ForecastSpec.model_copy`
+
+```python
+model_copy(*, update=None, deep=False)
+```
+
+Copy the spec, validating ``update`` like constructor arguments.
+
+pydantic's ``model_copy`` skips validation and keeps every value the
+original derived from its fields, such as a cached property.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`update` | <code>[Mapping](#collections.abc.Mapping)[[str](#str), [Any](#typing.Any)] \| None</code> | Field values to change in the copy. | <code>None</code>
+`deep` | <code>[bool](#bool)</code> | Deep-copy the spec when ``update`` is empty. | <code>False</code>
+
+**Raises:**
+
+Type | Description
+---- | -----------
+<code>[ValidationError](#ValidationError)</code> | If ``update`` holds an invalid value or an unknown field.
 
 #### `ForecastSpec.offset`
 
@@ -1415,7 +2629,7 @@ shared_scale: tuple[float, float] = (0.5, 1.5)
 
 ### `ObservationSpec`
 
-Bases: <code>[_Spec](#synforecast.groups._Spec)</code>
+Bases: <code>[_Spec](#synforecast.groups.base._Spec)</code>
 
 Which covariates of a group are available: drops and block missingness.
 
@@ -1528,7 +2742,7 @@ of ``origin, ..., origin + h - 1`` are known.
 
 ### `Term`
 
-Bases: <code>[_Spec](#synforecast.groups._Spec)</code>
+Bases: <code>[_Spec](#synforecast.groups.base._Spec)</code>
 
 One term of a regression: an additive effect, or a rule on the target.
 
@@ -1550,10 +2764,13 @@ Rules act on the target after the effect and any target AR feedback, in
 term order: ``switch`` closes the target while ``x > 0``, keeping the
 share ``coef`` of its distance to the rest level (the lower bound of its
 support, else the calibration-window minimum), and ``capacity`` caps it at
-``coef * x``. Under :class:`RegressionSpec` both sides of a capacity are
-relative to their calibration-window means. The recipe's ``reference`` is
-the rest level, or the target units per driver unit, in the units of the
-emitted target.
+``coef * x``. The share ``backlog`` of what a capacity cuts off is not lost
+but adds to the target of the next step, as far as the capacities before it
+leave room. While the target is closed nothing that waits is served and
+nothing joins it, but the same share of it still waits at each next step.
+Under :class:`RegressionSpec` both sides of a capacity are relative to their
+calibration-window means. The recipe's ``reference`` is the rest level, or
+the target units per driver unit, in the units of the emitted target.
 
 Scale: under :class:`RegressionSpec`, terms act on drivers standardized
 with calibration-window statistics and ``coef`` is a relative weight
@@ -1576,11 +2793,18 @@ Name | Type | Description | Default
 `lead` | <code>[int](#int)</code> | Steps by which the effect anticipates the driver, only for edges and rules without a lag (default: 0). | *required*
 `adstock` | <code>[float](#float) \| None</code> | Decay of the distributed lag, in [0, 1) (default: None). | *required*
 `period` | <code>[float](#float) \| None</code> | Oscillation period in steps, at least 2; needs ``adstock`` (default: None). | *required*
+`backlog` | <code>[float](#float)</code> | Share of the demand above a capacity, and of what already waits, that is still there at the next step, in [0, 1]; only for capacities (default: 0). | *required*
 
 #### `Term.adstock`
 
 ```python
 adstock: float | None = Field(default=None, ge=0.0, lt=1.0)
+```
+
+#### `Term.backlog`
+
+```python
+backlog: float = Field(default=0.0, ge=0.0, le=1.0)
 ```
 
 #### `Term.coef`
@@ -1635,6 +2859,30 @@ Largest lag the term reads.
 model_config = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
 ```
 
+#### `Term.model_copy`
+
+```python
+model_copy(*, update=None, deep=False)
+```
+
+Copy the spec, validating ``update`` like constructor arguments.
+
+pydantic's ``model_copy`` skips validation and keeps every value the
+original derived from its fields, such as a cached property.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`update` | <code>[Mapping](#collections.abc.Mapping)[[str](#str), [Any](#typing.Any)] \| None</code> | Field values to change in the copy. | <code>None</code>
+`deep` | <code>[bool](#bool)</code> | Deep-copy the spec when ``update`` is empty. | <code>False</code>
+
+**Raises:**
+
+Type | Description
+---- | -----------
+<code>[ValidationError](#ValidationError)</code> | If ``update`` holds an invalid value or an unknown field.
+
 #### `Term.param`
 
 ```python
@@ -1662,7 +2910,7 @@ period: float | None = Field(default=None, ge=2.0)
 
 ### `GeneratorSpec`
 
-Bases: <code>[_Spec](#synforecast.groups._Spec)</code>
+Bases: <code>[_Spec](#synforecast.groups.base._Spec)</code>
 
 A generator class plus explicit parameters, built fresh for every draw.
 
@@ -1736,11 +2984,54 @@ Draw one series of ``length`` values with a freshly built generator
 generator: type[BaseGenerator]
 ```
 
+#### `GeneratorSpec.has_promotions`
+
+```python
+has_promotions: bool
+```
+
+Whether the series is a price whose promotions are known, which other
+series can take part in.
+
+#### `GeneratorSpec.is_events`
+
+```python
+is_events: bool
+```
+
+Whether the series is a series of events, zero at rest.
+
+#### `GeneratorSpec.is_measured`
+
+```python
+is_measured: bool
+```
+
+Whether the series is only known once it is measured, rather than set
+or scheduled in advance: what can need a forecast.
+
+#### `GeneratorSpec.joins_events`
+
+```python
+joins_events: bool
+```
+
+Whether the series can take part in given events: only the native
+generators of events and prices can.
+
 #### `GeneratorSpec.model_config`
 
 ```python
 model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
 ```
+
+#### `GeneratorSpec.model_copy`
+
+```python
+model_copy(*, update=None, deep=False)
+```
+
+Copy the spec, validating ``update`` like constructor arguments.
 
 #### `GeneratorSpec.model_post_init`
 
@@ -1771,7 +3062,7 @@ support: Support = REAL
 
 ### `Support`
 
-Bases: <code>[BaseModel](#pydantic.BaseModel)</code>
+Bases: <code>[CheckedCopy](#synforecast._spec.CheckedCopy)</code>
 
 The values a series can take: bounds, and the step of its grid.
 
@@ -1854,7 +3145,8 @@ event_driver_pool(period=24)
 
 Covariates that people set or schedule: events, setpoints, prices and
 schedules. Add it to :func:`default_driver_pool` for a broad mix. Pools of
-bare generators, as in :class:`CoupledSpec`, take the ``series`` of each.
+bare generators take the ``series`` of each; :class:`CoupledSpec` only those
+without a binary support.
 
 **Parameters:**
 
@@ -1870,7 +3162,7 @@ constraint_driver_pool(weight=0.5)
 ```
 
 Covariates that limit the target: a closure flag that shuts it down and
-a capacity that caps it. Add it to another pool.
+a capacity that caps it, sometimes with a backlog. Add it to another pool.
 
 **Parameters:**
 
@@ -1879,26 +3171,102 @@ Name | Type | Description | Default
 `weight` | <code>[float](#float)</code> | Weight of each in the pool; other entries have 1 by default (default: 0.5). | <code>0.5</code>
 
 
-### `retail_regression`
+### `linked_driver_pool`
 
 ```python
-retail_regression(period=7, **overrides)
+linked_driver_pool(weight=1.0)
 ```
 
-Sales driven by price and promotions, as a :class:`RegressionSpec`.
-
-Non-negative demand responds multiplicatively to a price (a higher price
-that lasts always lowers it, also net of a rebound), promotion flags of
-varying depth and recurring events, without interactions between them.
-Effects may anticipate a known event and rebound after it, closures stop
-sales, and most targets are observed as counts.
+Covariates that move together: groups of two to four that follow a
+hidden smooth, wandering or seasonal series, or hidden events, and
+sometimes each other or the target. In some groups the target responds to a
+hidden series, instead of to the covariates or as well. Add it to
+:func:`default_driver_pool`, whose covariates are independent.
 
 **Parameters:**
 
 Name | Type | Description | Default
 ---- | ---- | ----------- | -------
-`period` | <code>[int](#int)</code> | Steps of the shortest calendar cycle (default: 7, for daily data). | <code>7</code>
-`**overrides` | <code>[Any](#typing.Any)</code> | :class:`RegressionSpec` fields to replace. | <code>&#123;&#125;</code>
+`weight` | <code>[float](#float)</code> | Weight of each of the four entries in the pool; other entries have 1 by default (default: 1). | <code>1.0</code>
+
+
+### `retail_prior`
+
+```python
+retail_prior(period=7, *, late_start=None, **settings)
+```
+
+Sales driven by price and promotions.
+
+Non-negative demand responds multiplicatively to a price (a higher price
+that lasts always lowers it, also net of a rebound), promotion flags of
+varying depth and recurring events, without interactions between them.
+A promotion usually shows in the price and in its flags at once
+(:class:`LinkedDrivers`), and some work better than others. The number of
+items on promotion is another covariate, drawn independently of these, whose
+effect saturates.
+Effects may anticipate a known event and rebound after it, closures stop
+sales, and most targets are observed as counts.
+
+Groups are half a year to two years of days, with a horizon of one to four
+weeks.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`period` | <code>[int](#int)</code> | Steps of the shortest calendar cycle (default: 7, for daily data). Lengths and horizons are multiples of it; set ``freq`` to match. | <code>7</code>
+`late_start` | <code>[LateStart](#synforecast.groups.drivers.LateStart) \| None</code> | Stores or products that open shortly before the forecast origin. Prices, promotions and the numbers of items on promotion start with them, and recurring events and closures do not (default: None). | <code>None</code>
+`**settings` | <code>[Any](#typing.Any)</code> | :class:`GroupPrior` fields to replace. | <code>&#123;&#125;</code>
+
+<details class="example" open markdown="1">
+<summary>Example</summary>
+
+>>> batch = retail_prior().sample(n_groups=4, seed=0)
+>>> batch[0].roles.count("target")
+1
+
+</details>
+
+
+### `energy_prior`
+
+```python
+energy_prior(freq='h', targets=get_args(EnergyTarget), *, p_known_future=0.9, forecast=_WEATHER_FORECAST, **settings)
+```
+
+Electricity load, solar power, wind power or prices driven by the weather.
+
+Every group simulates the weather of one site, and one target follows from
+it: the load rises when it is cold or hot, solar power needs the sun, wind
+power follows a power curve with a cut-out, and the price is set by the load
+that wind and solar leave. The covariates are the weather, or the load and
+renewable generation for a price. Known in the future they are forecasts of
+one forecast system, so that they agree with each other; otherwise they are
+measurements. The mechanism is a :class:`SimulationSpec` of an
+:class:`EnergySimulator`.
+
+Groups are two to six weeks long, with a horizon of one or two days and a
+burn-in of a week (two weeks at '12h').
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`freq` | <code>[str](#str)</code> | Fixed sub-daily frequency that divides a day (default: 'h'). | <code>'h'</code>
+`targets` | <code>[list](#list)[[str](#str)]</code> | Of ``'load'``, ``'solar'``, ``'wind'`` and ``'price'``, equally likely (default: all). | <code>[get_args](#typing.get_args)([EnergyTarget](#synforecast.groups.energy.EnergyTarget))</code>
+`p_known_future` | <code>[float](#float)</code> | Probability that a covariate is known in the future (default: 0.9). | <code>0.9</code>
+`forecast` | <code>[ForecastSpec](#synforecast.groups.forecasts.ForecastSpec) \| None</code> | The forecast system of a group; None makes known-future covariates the realized ones (default: ``ForecastSpec(error=(0.05, 0.6))``). | <code>[_WEATHER_FORECAST](#synforecast.groups.presets._WEATHER_FORECAST)</code>
+`**settings` | <code>[Any](#typing.Any)</code> | Other :class:`GroupPrior` fields to replace. | <code>&#123;&#125;</code>
+
+<details class="example" open markdown="1">
+<summary>Example</summary>
+
+>>> batch = energy_prior(targets=["price"]).sample(n_groups=4, seed=0)
+>>> batch[0].roles.count("target")
+1
+
+</details>
 
 
 ### `GroupBatch`
@@ -2034,7 +3402,7 @@ Name | Type | Description
 [`values`](#synforecast.groups.Group.values) | <code>[ndarray](#numpy.ndarray)</code> | Channel values, shape ``(n_channels, length)``.
 [`roles`](#synforecast.groups.Group.roles) | <code>[tuple](#tuple)[[str](#str), ...]</code> | Role of every channel: 'target', 'future' or 'past'.
 [`recipe`](#synforecast.groups.Group.recipe) | <code>[dict](#dict)</code> | Versioned ground truth of the group, JSON-serializable.
-[`components`](#synforecast.groups.Group.components) | <code>[dict](#dict) \| None</code> | For regression mechanisms sampled with ``components=True``: the target's ``base`` and the applied ``effect`` on the emitted window (additive, or log-space under multiplicative composition), before target AR feedback and rules.
+[`components`](#synforecast.groups.Group.components) | <code>[dict](#dict) \| None</code> | For regression mechanisms sampled with ``components=True``: the target's ``base`` and the applied ``effect`` on the emitted window (additive, or log-space under multiplicative composition), before target AR feedback, rules and a late start with its ramp.
 [`origin`](#synforecast.groups.Group.origin) | <code>[int](#int) \| None</code> | First step after the forecast origin, for priors with a ``horizon``.
 
 #### `Group.observe`
@@ -2128,6 +3496,6 @@ Name | Type | Description | Default
 
 Type | Description
 ---- | -----------
-<code>[dict](#dict)[[str](#str), [GroupPrior](#synforecast.groups.GroupPrior)]</code> | Dict from probe name ``"{relation}/phi{phi}/{role}/d{n}/{driver}"`` to
-<code>[dict](#dict)[[str](#str), [GroupPrior](#synforecast.groups.GroupPrior)]</code> | its prior; every prior emits ``context + horizon`` steps.
+<code>[dict](#dict)[[str](#str), [GroupPrior](#synforecast.groups.prior.GroupPrior)]</code> | Dict from probe name ``"{relation}/phi{phi}/{role}/d{n}/{driver}"`` to
+<code>[dict](#dict)[[str](#str), [GroupPrior](#synforecast.groups.prior.GroupPrior)]</code> | its prior; every prior emits ``context + horizon`` steps.
 

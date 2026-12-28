@@ -92,7 +92,7 @@ Series IDs are unique across all generators. With 2 generators and
 
 ### `BaseAugmenter`
 
-Bases: <code>[BaseModel](#pydantic.BaseModel)</code>, <code>[ABC](#abc.ABC)</code>
+Bases: <code>[CheckedCopy](#synforecast._spec.CheckedCopy)</code>, <code>[ABC](#abc.ABC)</code>
 
 Base class for augmentation strategies.
 
@@ -160,8 +160,8 @@ model_copy(*, update=None, deep=False)
 
 Copy the spec, validating ``update`` like constructor arguments.
 
-pydantic's ``model_copy`` skips validation, which would store an
-updated ``generator_override`` as a plain, mutable dict.
+pydantic's ``model_copy`` skips validation and keeps every value the
+original derived from its fields, such as a cached property.
 
 **Parameters:**
 
@@ -580,6 +580,10 @@ The frame does not say which covariates are informative or known in the
 future; the default mechanism makes all of them known. For roles and the
 ground truth of every copy use :meth:`~synforecast.GroupPrior.sample_onto`,
 which this strategy runs.
+
+With a ``late_start``, which needs a ``horizon`` here too, some copies lose the
+history of their source before an opening and grow to its level after it (see
+:class:`~synforecast.LateStart`).
 
 Missing target values stay missing. Series without two different values
 before the horizon, which leave nothing to size an effect on, are skipped
