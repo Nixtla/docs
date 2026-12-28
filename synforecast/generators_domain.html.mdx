@@ -1,6 +1,6 @@
 ---
 title: Domain-Specific Generators
-description: IntermittentDemand, IoTSensor, EnergyLoad, StateSpace, DailyActiveUsers, VitalSigns, and Clickstream generators
+description: IntermittentDemand, IoTSensor, EnergyLoad, StateSpace, DailyActiveUsers, VitalSigns, Clickstream, Event, Step, Price, and Schedule generators
 ---
 
 ### `IntermittentDemandGenerator`
@@ -663,4 +663,149 @@ Get information about the clickstream model.
 Type | Description
 ---- | -----------
 <code>[dict](#dict)</code> | Model parameters and traffic characteristics.
+
+
+### `EventGenerator`
+
+Bases: <code>[BaseGenerator](#synforecast.base.BaseGenerator)</code>
+
+Generate event series: 0 at rest, the event's depth while active.
+
+Off and on runs alternate with geometric lengths, started from the
+stationary state, so the long-run share of active steps is the series'
+active share (an off run has at least one step, which caps the share for
+short events). Each series draws its own active share and mean duration;
+each event draws its own depth. With ``period`` set, events recur every
+``period`` steps at a random phase and last the drawn duration, which is
+then drawn below ``period`` so that every period has a step at rest.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`min_length` | <code>[int](#int)</code> | Minimum length of each series. | *required*
+`max_length` | <code>[int](#int)</code> | Maximum length of each series. | *required*
+`freq` | <code>[str](#str) \| [int](#int)</code> | Pandas offset alias or an integer time step. | *required*
+`active_share` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the share of active steps, uniform; unused with ``period`` (default: (0.02, 0.15)). | *required*
+`duration` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the mean event length in steps, log-uniform, at least 1; with ``period`` the range ends at ``period - 1`` at the latest and must start below ``period`` (default: (1, 24)). | *required*
+`depth` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the event size, uniform per event; (1, 1) gives a 0/1 flag (default: (1, 1)). | *required*
+`period` | <code>[int](#int) \| None</code> | Recurrence period in steps (default: None). | *required*
+`seed` | <code>[int](#int) \| None</code> | Random seed for reproducibility (default: None). | *required*
+
+#### `EventGenerator.generate_single_series`
+
+```python
+generate_single_series(length)
+```
+
+Generate one event series of ``length`` steps.
+
+
+### `StepGenerator`
+
+Bases: <code>[BaseGenerator](#synforecast.base.BaseGenerator)</code>
+
+Generate levels that hold for geometric times, then jump.
+
+Each series draws its own mean hold time. Levels are:
+
+- ``"normal"``: independent ``N(0, level_std^2)`` (setpoints);
+- ``"binary"``: 0 or 1 with equal probability (switched inputs);
+- ``"walk"``: a random walk with ``N(0, level_std^2)`` steps;
+- ``"lognormal"``: independent ``exp(N(0, level_std^2))``, positive
+  (capacities, staffing).
+
+A trailing mean over ``ramp`` steps turns the jumps into linear ramps.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`min_length` | <code>[int](#int)</code> | Minimum length of each series. | *required*
+`max_length` | <code>[int](#int)</code> | Maximum length of each series. | *required*
+`freq` | <code>[str](#str) \| [int](#int)</code> | Pandas offset alias or an integer time step. | *required*
+`hold` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the mean hold time in steps, log-uniform, at least 1 (default: (20, 200)). | *required*
+`levels` | <code>[str](#str)</code> | 'normal', 'binary', 'walk' or 'lognormal' (default: 'normal'). | *required*
+`level_std` | <code>[float](#float)</code> | Std of the levels, walk steps or log levels; unused by 'binary' (default: 1.0). | *required*
+`ramp` | <code>[tuple](#tuple)[[int](#int), [int](#int)]</code> | Inclusive range of the ramp length; (1, 1) jumps (default: (1, 1)). | *required*
+`seed` | <code>[int](#int) \| None</code> | Random seed for reproducibility (default: None). | *required*
+
+#### `StepGenerator.generate_single_series`
+
+```python
+generate_single_series(length)
+```
+
+Generate one step series of ``length`` steps.
+
+
+### `PriceGenerator`
+
+Bases: <code>[BaseGenerator](#synforecast.base.BaseGenerator)</code>
+
+Generate listed prices: a regular price, rare changes and promotions.
+
+The log regular price starts log-uniform in ``price`` and moves by
+``N(0, change_std^2)`` at each change. Promotions alternate with regular
+periods as in :class:`EventGenerator` and cut the price by a discount
+drawn per promotion. Each series draws its own change rate, promotion
+share and mean promotion length.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`min_length` | <code>[int](#int)</code> | Minimum length of each series. | *required*
+`max_length` | <code>[int](#int)</code> | Maximum length of each series. | *required*
+`freq` | <code>[str](#str) \| [int](#int)</code> | Pandas offset alias or an integer time step. | *required*
+`price` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the first regular price, log-uniform (default: (1, 100)). | *required*
+`change_rate` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the per-step probability of a regular price change (default: (0.002, 0.02)). | *required*
+`change_std` | <code>[float](#float)</code> | Std of a change of the log price (default: 0.05). | *required*
+`promo_share` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the share of steps on promotion (default: (0.03, 0.2)). | *required*
+`promo_duration` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the mean promotion length in steps, log-uniform (default: (3, 14)). | *required*
+`discount` | <code>[tuple](#tuple)[[float](#float), [float](#float)]</code> | Range of the relative discount, uniform per promotion (default: (0.1, 0.4)). | *required*
+`decimals` | <code>[int](#int) \| None</code> | Decimals of the listed price, which never rounds to zero; None keeps it unrounded (default: 2). | *required*
+`seed` | <code>[int](#int) \| None</code> | Random seed for reproducibility (default: None). | *required*
+
+#### `PriceGenerator.generate_single_series`
+
+```python
+generate_single_series(length)
+```
+
+Generate one price series of ``length`` steps.
+
+
+### `ScheduleGenerator`
+
+Bases: <code>[BaseGenerator](#synforecast.base.BaseGenerator)</code>
+
+Generate a schedule that repeats every ``period`` steps.
+
+The period is cut at random into segments. Each segment runs at a uniform
+share of the peak, rounded to an integer, or is closed (0) with
+probability ``p_closed``; one segment always runs at the peak. With
+probability ``p_change`` the peak is redrawn once, at a uniform time.
+
+**Parameters:**
+
+Name | Type | Description | Default
+---- | ---- | ----------- | -------
+`min_length` | <code>[int](#int)</code> | Minimum length of each series. | *required*
+`max_length` | <code>[int](#int)</code> | Maximum length of each series. | *required*
+`freq` | <code>[str](#str) \| [int](#int)</code> | Pandas offset alias or an integer time step. | *required*
+`period` | <code>[int](#int)</code> | Period in steps (default: 24). | *required*
+`segments` | <code>[tuple](#tuple)[[int](#int), [int](#int)]</code> | Inclusive range of the segment count, capped at the period (default: (2, 6)). | *required*
+`peak` | <code>[tuple](#tuple)[[int](#int), [int](#int)]</code> | Inclusive range of the peak level (default: (1, 12)). | *required*
+`p_closed` | <code>[float](#float)</code> | Probability that a segment is closed (default: 0.3). | *required*
+`p_change` | <code>[float](#float)</code> | Probability of one peak change (default: 0.3). | *required*
+`seed` | <code>[int](#int) \| None</code> | Random seed for reproducibility (default: None). | *required*
+
+#### `ScheduleGenerator.generate_single_series`
+
+```python
+generate_single_series(length)
+```
+
+Generate one schedule of ``length`` steps.
 

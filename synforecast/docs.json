@@ -36,7 +36,7 @@
             "pages": [
               "docs/capabilities/balanced_pool.html",
               "docs/capabilities/dataset.html",
-              "docs/capabilities/multivariatize.html"
+              "docs/capabilities/groups.html"
             ]
           },
           {
@@ -116,7 +116,11 @@
               "docs/generators/domain/state_space.html",
               "docs/generators/domain/daily_active_users.html",
               "docs/generators/domain/vital_signs.html",
-              "docs/generators/domain/clickstream.html"
+              "docs/generators/domain/clickstream.html",
+              "docs/generators/domain/event.html",
+              "docs/generators/domain/step.html",
+              "docs/generators/domain/price.html",
+              "docs/generators/domain/schedule.html"
             ]
           },
           {
@@ -145,6 +149,8 @@
           "composition.html",
           "core.html",
           "exogenous.html",
+          "groups.html",
+          "overlays.html",
           "dataset.html",
           "evaluation.html",
           "generators_statistical.html",

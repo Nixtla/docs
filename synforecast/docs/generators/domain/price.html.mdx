@@ -1,0 +1,91 @@
+---
+title: Prices
+---
+
+A listed price stays constant for weeks, changes by a few percent, and
+drops during promotions. `PriceGenerator` draws such series, the main
+covariate of retail demand.
+
+> **The model**
+>
+> $$\text{price}_t = \text{regular}_t \cdot (1 - \text{discount}_t), \qquad \log \text{regular}_t = \log \text{regular}_{t-1} + c_t\, \varepsilon_t,$$
+>
+> with $c_t \sim \mathrm{Bernoulli}(r)$ a rare price change and
+> $\varepsilon_t \sim \mathcal{N}(0, \sigma^2)$. Promotions are on/off
+> runs as in the [event generator](./event.html), each with its own
+> discount. Listed prices are rounded to `decimals`.
+
+```python
+import matplotlib.pyplot as plt
+
+from synforecast.generators import PriceGenerator
+```
+
+## Price changes and promotions
+
+```python
+variants = {
+    "defaults": PriceGenerator(
+        engine="polars", min_length=365, max_length=365, freq="D", price=(20, 20),
+        seed=42,
+    ),
+    "price changes only": PriceGenerator(
+        engine="polars", min_length=365, max_length=365, freq="D", price=(20, 20),
+        promo_share=(0, 0), change_rate=(0.03, 0.03), seed=42,
+    ),
+    "frequent, deep promotions": PriceGenerator(
+        engine="polars", min_length=365, max_length=365, freq="D", price=(20, 20),
+        promo_share=(0.25, 0.25), promo_duration=(7, 7), discount=(0.3, 0.5), seed=42,
+    ),
+}
+fig, axes = plt.subplots(len(variants), 1, figsize=(12, 1.9 * len(variants)), sharex=True)
+for ax, (title, generator) in zip(axes, variants.items(), strict=True):
+    df = generator.generate(n_series=1)
+    ax.step(df["ds"].to_list(), df["y"].to_list(), where="post", linewidth=1)
+    ax.set(ylabel="Price", title=title)
+axes[-1].set_xlabel("Timestamp")
+plt.tight_layout()
+plt.show()
+```
+
+![](./price_files/figure-markdown_strict/cell-3-output-1.png)
+
+## Use as a covariate
+
+`scale="relative"` measures the price relative to its mean, so the size
+of the effect does not depend on the currency or on how often the price
+moved in the calibration window. `sign=-1` makes a higher price lower
+the target. `retail_prior()` combines prices, promotions, closures and
+counts.
+
+```python
+from synforecast import DriverSpec, GeneratorSpec, GroupPrior, RegressionSpec, Support
+
+price = GeneratorSpec(generator=PriceGenerator, support=Support(low=0, step=0.01))
+spec = DriverSpec(series=price, scale="relative", sign=-1)
+prior = GroupPrior(
+    mechanism=RegressionSpec(driver_pool=[spec], p_null=0.0, n_covariates=(1, 1)),
+    length=(240, 240),
+)
+group = prior.sample(n_groups=1, seed=110)[0]
+fig, axes = plt.subplots(2, 1, figsize=(12, 4), sharex=True)
+axes[0].plot(group.timestamps, group.values[group.target_index], color="black", linewidth=1)
+axes[0].set_ylabel("target")
+axes[1].step(group.timestamps, group.values[group.covariate_indices[0]], color="crimson", where="post", linewidth=1)
+axes[1].set_ylabel("covariate")
+plt.tight_layout()
+plt.show()
+```
+
+![](./price_files/figure-markdown_strict/cell-4-output-1.png)
+
+> **Related generators**
+>
+> -   [Intermittent demand](./intermittent_demand.html): sparse sales to
+>     use as a target.
+> -   [Covariate groups](../../capabilities/groups.html): targets that
+>     respond to covariates like these.
+>
+> Full parameters are in the [generator
+> reference](https://github.com/Nixtla/synforecast/blob/main/GENERATORS.md).
+
